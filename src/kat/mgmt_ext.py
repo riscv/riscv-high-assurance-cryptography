@@ -23,7 +23,7 @@ class KLE2(KLE):
         KLE.__init__(s, *a, **kw)
         s._zklio = False; s.kliobuflen = 0; s.kliobuftop = 0; s.iobuf = bytearray(256)
         s.siv = s.impqual = s.siv2 = 0; s.fmt_min_prot = 0; s.vext = True; s.csk_hardwired = s.csk_method in (3, 4); s.debug = False; s.debug_auth = False; s.rbg_dead = False; s.rbg_slow = False; s.persist = False; s.uses_rbg = True
-        s.kls = 1; s.priv = 'M'; s.stateen = True; s.fatal = False; s.lstat = [1] * len(s.L) + [0] * (32 - len(s.L)); s.kleemu = False; s.emulated_machines = set(); s._exm = False
+        s.kls = 1; s.priv = 'M'; s.stateen = True; s.fatal = False; s.lstat = [1] * len(s.L) + [0] * (32 - len(s.L)); s.kleemu = False; s.emulated_machines = set()
         s.maxiobuf_reset = 256; s.maxiobuf = 0
     @property
     def zklio(s): return s._zklio
@@ -39,7 +39,7 @@ class KLE2(KLE):
         s._pre1(); KLE.common(s)
     def tgt(s, kd, r):
         k = KLE.tgt(s, kd, r)
-        if k is not None and not s._exm: s._off(k)
+        if k is not None: s._off(k)
         return k
     def _off(s, k):
         s.check_lockers(k)
@@ -60,14 +60,11 @@ class KLE2(KLE):
     def getbt(s): s._iob(); return s.kliobuftop
     def setbl(s, v): s._iob(); s.w_kliobuflen(v)
     def setbt(s, v): s._iob(); s.w_kliobuftop(v)
-    def clear(s, kd, r=0):
-        s._exm = True
-        try: return KLE.clear(s, kd, r)
-        finally: s._exm = False
-    def mgmt(s, kd, immed, r=0, form='C', md=0):
-        s._exm = immed in (56, 58)
-        try: return KLE2._mgmt(s, kd, immed, r, form, md)
-        finally: s._exm = False
+    def mgmt(s, kd, immed, r=0, form='C', md=0): return KLE2._mgmt(s, kd, immed, r, form, md)
+    def clearall(s):            # accesses every locker: an Off field raises locker-Off, never becomes Dirty
+        s.common()
+        for k in range(len(s.L)): s._off(k)
+        return KLE.clearall(s)
     def clone(s, d, src):
         d, src = s._two(d, src)
         if d != src and d != NONE and src != NONE: s._off(src); s._off(d)      # neither access exempt: trap before clearing Kd
@@ -346,8 +343,11 @@ class KLE2(KLE):
             s.L[d].steps = 0; s.L[d].mdh = mdh_put(s.md(d), 'MachineProgress', 0)
     # ---- kl.derive (R8-R12.2)
     def derive(s, d, src, length):
+        one_nl = (d == 'NL') != (src == 'NL')
         d, src = s._two(d, src)
-        if d == src and d != NONE: raise IllegalInstruction('same locker')
+        if d == src and d != NONE and not one_nl: raise IllegalInstruction('same locker')      # R33 item 3
+        if d != NONE and src != NONE: s._off(src); s._off(d)                                    # item 6, as for kl.clone
+        if d == src and d != NONE: raise IllegalInstruction('KLNL names the other locker')      # item 7
         if d == NONE or src == NONE: return 'inert'
         ms, md_ = s.md(src), s.md(d)
         if mdh_get(ms, 'State') == 0 or mdh_get(md_, 'State') == 0: return 'inert'
