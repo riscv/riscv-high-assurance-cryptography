@@ -760,6 +760,39 @@ check('nested SCC-base export/completion is verbatim and needs no level CSK', e.
 e = csks(); e.mgmt(1, 58, md=mk(Version=3, AuxDataLen=3, SCProtection=2)); sysimg(e, 0x5151); e.mgmt(1, 63, form='A')
 check('system-specific import uses its own authentication, no level CSK', e.getst(1) == 1 and e.csk_sel == 1)
 
+section('Profile-defined per-hart lockers  <<KLE-implemented-lockers>>')
+for count in (1, 4, 32):
+    e = E2(locker_count=count); prov(e, 0)
+    check('profile with %d lockers allocates exactly %d MDH slots' % (count, count),
+          len(e.L) == count and e.getst(0) == 1 and e.lstat == [1] * count + [0] * (32 - count))
+    e.clearall(); check('clearall visits only the %d implemented lockers' % count, all(l.mdh == 0 for l in e.L) and len(e.L) == count)
+    e.reset(unit=False); check('hart reset preserves its %d-slot implementation' % count, len(e.L) == count and e.lstat[count:] == [0] * (32 - count))
+small, large = E2(locker_count=4), E2(locker_count=32)
+prov(large, 31)
+check('harts retain independent locker counts and state', len(small.L) == 4 and len(large.L) == 32 and large.getst(31) == 1 and trap(small.getmd, 31) == 'illegal')
+e = E2(locker_count=4); prov(e, 0); prov(e, 1); e.priv = 'S'; e.lstat[1] = 0; e.kleemu = True
+e.start = 7; e.siv = e.impqual = e.siv2 = 11
+before = (e.snap(), tuple(e.lstat), e.slots, e.siv, e.impqual, e.siv2)
+for absent in range(4, 32):
+    accesses = ((e.getmd, (absent,)), (e.getst, (absent,)), (e.getstx, (absent,)),
+                (e.size, (absent,)), (e.avail, (absent,)), (e.exec, (absent,)),
+                (e.execw, (absent,)), (e.lr, (absent,)), (e.setst, (absent, 2)),
+                (e.clear, (absent,)), (e.clearads, (absent,)), (e.setste, (absent, 2)),
+                (e.rstr, (absent, 0)), (e.mgmt, (absent, 56)), (e.mgmt, (absent, 58)))
+    check('absent K%d traps before locker state or emulation, without changing state' % absent,
+          all(trap(f, *a) == 'illegal' for f, a in accesses)
+          and (e.snap(), tuple(e.lstat), e.slots, e.siv, e.impqual, e.siv2) == before)
+check('absent endpoint precedes an Off peer, same-slot no-op and KLNL-none fall-through',
+      all(trap(f, d, s) == 'illegal' for f in (e.clone, e.rename, e.swap)
+          for d, s in ((4, 1), (1, 4), (4, 4), (4, 'NL'), ('NL', 4)))
+      and all(trap(e.derive, d, s, 16) == 'illegal' for d, s in ((4, 1), (1, 4), (4, 'NL'), ('NL', 4))))
+e.setnl(4); check('selecting an absent locker does not access it; KLNL access traps', e.nl == 4 and trap(e.getmd, 0, 1) == 'illegal' and trap(e.exec, 0, 1) == 'illegal')
+mem = Mem(); before = (e.snap(), e.siv, e.impqual, e.siv2)
+check('management and memory transfers through an absent named locker trap without effects',
+      trap(e.gpr_in, 1) == trap(e.gpr_out) == trap(e.load, mem, 3) == trap(e.store, mem, 3) == 'illegal'
+      and (e.snap(), e.siv, e.impqual, e.siv2) == before and mem.log == [])
+e.setnl(32); check('32 still means no locker on a smaller profile', e.getmd(0, 1) == 0 and trap(e.exec, 0, 1) is None)
+
 section('KLS, stateen, locker-Off gate, kleemulation, KLIOBUF CSRs  <<KLE-KLS-field-in-mstatus>>, <<KLE-CSR-llockerstatus>>, <<KLE-kleemulation>>')
 def lowp(**kw):
     csk = kw.pop('csk', True); e = E2(**kw); prov(e, 1); prov(e, 2); e.priv = 'S'; e.csk = csk; return e
@@ -810,16 +843,17 @@ e = lowp(); e.lstat[3] = 0; check('with klnamedlocker = 32 nothing is accessed: 
 e = lowp(csk=False); e.lstat[1] = 0; check('missing CSK precedes locker-Off (GR12 items 4, 6)', trap(e.exec, 1) == 'no_csk')
 e = lowp(); e.mgmt(4, 56, md=mk()); e.lstat[4] = 0; check('locker-Off precedes the Configuration-State privilege violation', trap(e.exec, 4) == 'locker_off')
 e = lowp(); e.lstat[1] = 0; e.nl = 1; check('second-group illegal (short vector mv) precedes locker-Off (GR12 items 3, 6)', trap(e.vec_in, d[:8], 32) == 'illegal')
-e = E2(); e.kleemu = True; nat, non = mk(), mk(mach=0x99)
-check('kleemulation = 1: Forms B and C of kl.size and kl.avail trap for a non-native combination, answer for a native one', all(trap(f, form=fm, md=non) == 'illegal' for f in (e.size, e.avail) for fm in 'BC')
-      and e.size(form='C', md=nat) == 32 and e.avail(form='C', md=nat) == 1)
+e = E2(); e.kleemu = True; e.emulated_machines.add(0x99); nat, non = mk(), mk(mach=0x99)
+e.L[1].mdh = mdh_put(non, 'State', 1)
+check('kl.avail returns 1 for native Machine fields and 2 for M-mode-emulated fields in every Form; kl.size still traps for M-mode emulation', all(e.avail(form=fm, md=non) == 2 for fm in 'BC') and e.avail(1) == 2
+      and e.size(form='C', md=nat) == 32 and e.avail(form='C', md=nat) == 1 and all(trap(e.size, form=fm, md=non) == 'illegal' for fm in 'BC'))
 e.kleemu = False; check('kleemulation = 0: the same MDH answers 0', e.size(form='C', md=non) == 0 and e.avail(form='C', md=non) == 0 and e.avail(form='B', md=non) == 0)
 e.kleemu = True; check('earlier items do not depend on the implemented Machines: Error-State MDH is 16, State 62 and Version 1 are 0, even for a non-native Machine', e.size(form='C', md=mk(mach=0x99, State=0, StateExtension=2)) == 16
       and e.size(form='C', md=mk(mach=0x99, State=62)) == 0 and e.size(form='B', md=mk(mach=0x99, Version=1)) == 0 and e.avail(form='B', md=mk(mach=0x99, Version=1)) == 0)
 e = E2(); e0 = E2(); prov(e, 1); prov(e0, 1); e.kleemu = True; e0.kleemu = False
 check('kleemulation does not affect Form A; kl.size item 7: Valid State, AuxDataLen 0 gives 32 + content1_size (toy M_ENC content1_size 16)', e.size(1) == e0.size(1) == 32 + CONTENT[M_ENC] == 48 and e.avail(1) == e0.avail(1) == 1)
-e = E2(); e.kleemu = True; check('control: a Version 3 MDH with a non-native Machine still reaches the lookup and traps', trap(e.size, form='C', md=mk(mach=0x99, Version=3, AuxDataLen=2)) == 'illegal')
-e = E2(); check('without Zklio kliobuflen and kliobuftop do not exist (access raises illegal-instruction, m9); mklmaxiobuflen ignores writes and reads 0', trap(e.w_kliobuflen, 64) == 'illegal' and trap(e.w_kliobuftop, 32) == 'illegal' and e.w_maxiobuflen(32) is None and e.kliobuflen == 0 and e.kliobuftop == 0 and e.r_maxiobuflen() == 0)
+e = E2(); e.kleemu = True; e.emulated_machines.add(0x99); _non_native = mk(mach=0x99, Version=3, AuxDataLen=2); check('a Form C kl.size lookup of non-native Machine fields traps for M-mode emulation; kl.avail returns its required emulation hint', trap(e.size, form='C', md=_non_native) == 'illegal' and e.avail(form='C', md=_non_native) == 2)
+e = E2(); check('without native Zklio, kliobuflen and kliobuftop do not exist; mklmaxiobuflen resets to 0, can enable emulation, and klmaxiobuflen shadows it as URO', trap(e.w_kliobuflen, 64) == 'illegal' and trap(e.w_kliobuftop, 32) == 'illegal' and e.r_maxiobuflen() == e.r_klmaxiobuflen() == 0 and e.w_maxiobuflen(32) is None and e.r_maxiobuflen() == e.r_klmaxiobuflen() == 32 and trap(e.w_klmaxiobuflen, 64) == 'illegal')
 e = E2(); e.zklio = True; e.iobuf[:64] = bytes([7]) * 64; e.w_kliobuflen(32)
 check('every kliobuflen write zeroes the buffer below the new length and sets kliobuftop; bytes beyond need not be erased', e.iobuf[:32] == bytes(32) and e.kliobuftop == 32 and e.iobuf[32:40] == bytes([7]) * 8)
 e.iobuf[:32] = bytes([5]) * 32; e.w_kliobuflen(32); check('even a write of the current value zeroes the buffer', e.iobuf[:32] == bytes(32))
@@ -837,7 +871,7 @@ e.setks(4); check('kl.getks, kl.setks are Zkl common: available without Zklio', 
 _w = setst_encode('B', 2, 0, rs1=5, g=2); _i = setst_encode('C', 3, 77, g=2)
 check('setters: register form is G=2, F=0, r=0, immed7=0, rd=CSR, rs1=Xs1', setst_decode(_w)['G'] == 2 and setst_decode(_w)['F'] == 0 and setst_decode(_w)['r'] == 0 and setst_decode(_w)['immed7'] == 0 and setst_decode(_w)['kd'] == 2 and setst_decode(_w)['rs1'] == 5)
 check('setters: immediate form is G=2, F=1, r=0, rs1=0, immed7=uimm7, rd=CSR', setst_decode(_i)['G'] == 2 and setst_decode(_i)['F'] == 1 and setst_decode(_i)['r'] == 0 and setst_decode(_i)['rs1'] == 0 and setst_decode(_i)['immed7'] == 77 and setst_decode(_i)['kd'] == 3)
-e = E2(); e.zklio = True; e.w_maxiobuflen(1 << 20); check('mklmaxiobuflen: a value above the reset value sets it; below the lower bound (16) sets 16', e.r_maxiobuflen() == 256 and (e.w_maxiobuflen(4), e.r_maxiobuflen())[1] == 16)
+e = E2(); e.zklio = True; e.w_maxiobuflen(1 << 20); check('mklmaxiobuflen: a value above the supported maximum sets it; below the lower bound (16) sets 16', e.r_maxiobuflen() == 256 and (e.w_maxiobuflen(4), e.r_maxiobuflen())[1] == 16)
 e.w_maxiobuflen(128); e.w_kliobuflen(100); e.w_maxiobuflen(64); check('reducing mklmaxiobuflen below kliobuflen zeroes kliobuflen, kliobuftop and the whole KLIOBUF; no other state', e.kliobuflen == 0 and e.kliobuftop == 0 and e.iobuf == bytearray(256))
 e = E2(); e.zklio = True; e.w_kliobuflen(512); check('kliobuflen is capped at mklmaxiobuflen', e.kliobuflen == 256)
 

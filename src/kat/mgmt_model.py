@@ -65,8 +65,9 @@ class Locker:
 
 class KLE:
     def __init__(s, slots=8, zk=True, mode=2, clock=0, csk=True, zero_alloc=True,
-                 csk_levels=None, multcsk=True, csk_method=1):
-        s.L = [Locker() for _ in range(32)]; s.nl = NONE; s.start = 0; s.slots = slots; s.pool = []
+                 csk_levels=None, multcsk=True, csk_method=1, locker_count=32):
+        if not 1 <= locker_count <= 32: raise ValueError('locker_count must be between 1 and 32')
+        s.L = [Locker() for _ in range(locker_count)]; s.nl = NONE; s.start = 0; s.slots = slots; s.pool = []
         s.zk, s.mode, s.clock, s.csk, s.zero_alloc = zk, mode, clock, csk, zero_alloc
         # ponytail: model CSK presence and write progress; key bits and CSR establishment are outside this KAT.
         s.csk_levels = set(range(4) if csk else ()) if csk_levels is None else set(csk_levels)
@@ -111,8 +112,12 @@ class KLE:
     def tgt(s, kd, r):             # GR4
         if r:
             if kd != 0: raise IllegalInstruction('GR4')
-            return None if s.nl == NONE else s.nl
+            kd = None if s.nl == NONE else s.nl
+        s.check_lockers(kd)
         return kd
+    def check_lockers(s, *ks):     # <<KLE-implemented-lockers>>, GR12 item 5
+        if any(k is not None and k != NONE and not 0 <= k < len(s.L) for k in ks):
+            raise IllegalInstruction('unimplemented locker')
     def common(s):                 # locker-state-independent checks (GR12), reduced
         if not s.csk or not s.csk_levels: raise Trap('no_csk', 0)
     def write_mklcsk(s, i, v):     # <<KLE-CSR-mklcsk>>, first way, RV64: a write to mklcsk0 restarts the group
@@ -172,7 +177,7 @@ class KLE:
         if s.nl == k: s.nl = NONE
     def clearall(s):
         s.common()
-        for k in range(32): s.free(k)
+        for k in range(len(s.L)): s.free(k)
         s.nl = NONE; s.start = 0
     def setste(s, kd, immed, r=0, form='A'):
         if form != 'A' or not 1 <= immed <= 6 or (immed == 6 and not s.zk): raise IllegalInstruction('setste')
@@ -275,7 +280,9 @@ class KLE:
     # ---- clone / rename / swap (d, src: locker number or 'NL' for klnamedlocker)
     def _two(s, d, src):
         s.common()
-        return (s.nl if d == 'NL' else d), (s.nl if src == 'NL' else src)
+        d, src = (s.nl if d == 'NL' else d), (s.nl if src == 'NL' else src)
+        s.check_lockers(d, src)
+        return d, src
     def clone(s, d, src):
         d, src = s._two(d, src)
         if d == NONE or src == NONE or d == src: return

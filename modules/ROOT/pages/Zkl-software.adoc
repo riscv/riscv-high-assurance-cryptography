@@ -14,7 +14,7 @@ They assume RV64, where a 64-bit operand is one GPR; on RV32 it is a GPR pair (R
 [[KLE-software-requirements]]
 == Software Requirements
 
-These Rules bind privileged and unprivileged software; the architecture does not enforce them.
+These Rules restrict the behavior of privileged and unprivileged software; the architecture does not enforce them.
 Violations may corrupt cryptographic state, make it unavailable, or reveal a CC to peer or less privileged software.
 
 [[KLE-interposed-software,interposed software]]Definition: _Interposed software_.::
@@ -84,7 +84,7 @@ Unless it terminates the owner, software must complete a base or nested export b
 +
 --
 . set the locker on which the exception was raised, for `KLNL` the one that `klnamedlocker` names (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-klnamedlocker-updates>>), to the _State_ that the same table gives, with a `kl.setste` (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-error-state-can-be-reconfigured>>), even if the locker is _Unconfigured_; and
-. advance `xepc` past the trapping instruction, which would otherwise trap again, and, for a usage instruction, keep the output prefix that `klstart` and `vstart` record, zero the rest of the output window, and apply the retirement effects on `klstart` and `vstart` (Rules <<Zkl-ISA-unpriv.adoc#KLE-GR-outcomes>> and <<Zkl-ISA-unpriv.adoc#KLE-GR-klstart-vstart>>); for a `kl.mgmt`, also write to `klnamedlocker` the number of the locker it names, as its retirement would (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-klnamedlocker-updates>>).
+. advance `xepc` past the trapping instruction, which would otherwise trap again, and, for a usage instruction, keep the output prefix that `klstart` and `vstart` record, zero the rest of the output window, and apply the retirement effects on `klstart` and `vstart` (Rules <<Zkl-ISA-unpriv.adoc#KLE-GR-outcomes>> and <<Zkl-ISA-unpriv.adoc#KLE-GR-vector-MDH-operand>>); for a `kl.mgmt`, also write to `klnamedlocker` the number of the locker it names, as its retirement would (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-klnamedlocker-updates>>).
 --
 
 [[KLE-SR-uninterruptible,SR11]]SR11:: Software must not rely on whether an uninterruptible instruction (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-interruptibility-classes>>) has retired when a handler runs, and must interact with it only as Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-conflicting-access-rule>> prescribes.
@@ -95,7 +95,7 @@ Unless it terminates the owner, software must complete a base or nested export b
 === Requirements on Localities
 
 [horizontal]
-[[KLE-SR-locality-unconfigure,SR12]]SR12:: Software must not unconfigure a Locality Secret while a locker bound to it may still be exported: the export of such a locker in a Valid State is refused (<<Zkl-ISA-unpriv.adoc#KLE-SCC-export>>) until the Locality Secret is configured again.
+[[KLE-SR-locality-unconfigure,SR12]]SR12:: Software must not unconfigure a Locality Secret while a locker bound to it may still be exported: the export of such a locker in a <<Zkl-ISA-unpriv.adoc#KLE-states-valid,Valid State>> is refused (<<Zkl-ISA-unpriv.adoc#KLE-SCC-export>>) until the Locality Secret is configured again.
 
 [[KLE-SR-hypervisor-locality-clear,SR13]]SR13:: Before running software not entrusted with the CCs of the loaded virtual machine, a hypervisor must write `zeros(128)`, or a value that no virtual machine uses, to `hkllocality` and `hklvirtbootscrt` (<<Zkl-ISA-priv.adoc#KLE-CSR-hkllocality>>, <<Zkl-ISA-priv.adoc#KLE-CSR-hklvirtbootscrt>>).
 
@@ -113,8 +113,8 @@ After a `kl.mgmt` that opens an export from a Valid State, software must continu
 
 [[KLE-SR-csk-change,SR16]]SR16:: M-mode must not change the value of a CSK (<<Zkl-ISA-unpriv.adoc#KLE-CSK-requirements>>), or erase it without keeping what re-establishes the same value, until every export open on the hart under it, base or nested, has completed and its image has been saved.
 With trapped selection, M-mode may replace the CSK held at a KLE missing-CSK exception, keeping what re-establishes it (<<KLE-handling-kle-exceptions>>).
-Software should complete the exports and imports open on a hart before it opens one at another _SCProtection_ level, since each switch of the CSK held traps to M-mode.
-Breaking this recommendation never makes an export or import use the CSK of another level: each `kl.mgmt` that uses a CSK checks its level, and traps on a mismatch.
+Software should complete the exports and imports open on a hart before it opens one at another _SCProtection_ mask, since each switch of the CSK held traps to M-mode.
+Breaking this recommendation never makes an export or import use the CSK of another mask: each `kl.mgmt` that uses a CSK checks its mask, and traps on a mismatch.
 
 [[KLE-SR-skid-usage-policy,SR17]]SR17:: A system that intends to protect a System Key (<<Zkl-ISA-unpriv.adoc#KLE-system-keys>>) must associate at least a _UsagePolicy_ with its SKID in the SKS.
 
@@ -133,13 +133,15 @@ The guidelines of this section are for privileged software.
 
 For context switches or other use while a less privileged context's KLE state is live, follow <<KLE-save-order>> and <<KLE-restore-order>> to preserve its values and isolate more privileged data (Rule <<KLE-SR-clear-before-lower-mode>>).
 The normative Rules of <<KLE-software-requirements>> take precedence over these guidelines.
+Software reads N from `klnumlockers` and enumerates only implemented lockers, `K0` through `K(N-1)` (<<Zkl-ISA-unpriv.adoc#KLE-CSR-klnumlockers>>).
+Before restoring a context on another hart, software must ensure that the hart implements every locker number that the restored context uses; unimplemented lockers cannot be supplied by emulation.
 
 // ////////////////////////////////////////////////////////////////////
 
 [[KLE-reading-locker-state]]
 === Reading the _State_ of a Locker
 
-To inspect lockers by number, software writes each number in turn to `klnamedlocker` and names `KLNL` in the following instructions. While an import or export is open, it first saves that locker by a nested export (Rule <<KLE-SR-nested-export-first>>). To find an open locker, as step 3 of <<KLE-save-order>> requires, software issues `kl.getst` with the explicit operands `K0` to `K31`, which leaves `klnamedlocker` unchanged.
+To inspect implemented lockers by number, software writes each number in turn to `klnamedlocker` and names `KLNL` in the following instructions. While an import or export is open, it first saves that locker by a nested export (Rule <<KLE-SR-nested-export-first>>). To find an open locker, as step 3 of <<KLE-save-order>> requires, software issues `kl.getst` with each implemented locker as an explicit operand, which leaves `klnamedlocker` unchanged.
 
 To inspect a locker so named, it then uses the instructions `kl.getst`, `kl.getstx` (<<Zkl-ISA-unpriv.adoc#KLE-instruction-getst>>) and `kl.getmd` (<<Zkl-ISA-unpriv.adoc#KLE-instruction-getmd>>).
 
@@ -148,20 +150,10 @@ Immediately after a usage instruction, check for a Valid State before using its 
 // ////////////////////////////////////////////////////////////////////
 
 [[KLE-iobuf-length-probe]]
-=== Probing the Maximum KLIOBUF Length
+=== Discovering the Maximum KLIOBUF Length
 
-As with `vsetvl`, the getter and setter instructions give the maximum KLIOBUF length: write a large value with `kl.setbl`, then read it back with `kl.getbl`.
-The probe destroys the buffer contents and sets `kliobuftop` to `kliobuflen`; software that needs its `kliobuftop` saves it with `kl.getbt` and restores it with `kl.setbt` after the last `kl.setbl`.
-A context restore does not probe: each OS, or other execution environment, probes once and keeps the value, which only an M-mode write to `mklmaxiobuflen` changes (<<Zkl-ISA-priv.adoc#KLE-CSR-mklmaxiobuflen>>).
-
-[source,asm]
-----
-  li        a0, -1  # a0 ← all ones, above any maximum
-  kl.getbl  t1      # save the current length
-  kl.setbl  a0      # zeroes the buffer, clamps to the maximum
-  kl.getbl  t0      # t0 ← length granted
-  kl.setbl  t1      # restore the length; the contents stay zero
-----
+Software reads `klmaxiobuflen` to discover the maximum KLIOBUF length (<<Zkl-ISA-unpriv.adoc#KLE-CSR-klmaxiobuflen>>). The read does not alter `kliobuflen`, `kliobuftop`, or the KLIOBUF contents.
+A context restore reads the shadow rather than probing. M-mode alone can change the value through `mklmaxiobuflen` (<<Zkl-ISA-priv.adoc#KLE-CSR-mklmaxiobuflen>>).
 
 // ////////////////////////////////////////////////////////////////////
 
@@ -185,14 +177,14 @@ On exit, even when it abandons the operation, it restores the saved value, or wr
 [[KLE-handler-duties]]
 === Duties of Every Exception Handler
 
-<<KLE-interposed-software,Interposed software>> is bound by Rules <<KLE-SR-klstart-save>>, <<KLE-SR-klnamedlocker-write>> and <<KLE-SR-nested-export-first>>.
+<<KLE-interposed-software,Interposed software>> is restricted by Rules <<KLE-SR-klstart-save>>, <<KLE-SR-klnamedlocker-write>> and <<KLE-SR-nested-export-first>>.
 
 On entry, the handler performs these steps, using the getter and setter instructions for `klstart` and `klnamedlocker` (<<Zkl-ISA-unpriv.adoc#KLE-instruction-getter-setter>>):
 
 . save `klstart` before any other KLE instruction (`kl.getks`, Rule <<KLE-SR-klstart-save>>);
 . save `klnamedlocker` (`kl.getnl`, Rule <<KLE-SR-klnamedlocker-write>>);
 . write 0 to `klstart` (`kl.setksi 0`) before its first instruction that honors it (Rule <<KLE-SR-klstart-save>>); and
-. save the vector state, and write 0 to `vstart`, before its first vector KLE instruction (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-vector-legality>>).
+. save the vector state, and write 0 to `vstart`, before its first vector KLE instruction (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-vector-MDH-operand>>).
 
 Before each instruction that Rule <<KLE-SR-klnamedlocker-write>> lists, it sets `klnamedlocker` as that Rule requires.
 
@@ -214,7 +206,7 @@ It also saves the `*llockerstatus` CSRs that less privileged modes of the contex
 
 . Save `klstart` (`kl.getks`).
 . Save `klnamedlocker` (`kl.getnl`).
-. Let the _managed locker_ be the locker that the saved `klnamedlocker` indexes, if it is in [0..31]; otherwise, the locker in State `kl_cfg_importing` or `kl_cfg_exporting`, if there is one; for a locker whose field that the saving mode owns is _Off_, its saved image gives that State (Rules <<KLE-SR-nested-export-first>> and <<KLE-SR-no-interleaving>>).
+. Let the _managed locker_ be the implemented locker that the saved `klnamedlocker` indexes, if any; otherwise, the implemented locker in State `kl_cfg_importing` or `kl_cfg_exporting`, if there is one; for a locker whose field that the saving mode owns is _Off_, its saved image gives that State (Rules <<KLE-SR-nested-export-first>> and <<KLE-SR-no-interleaving>>).
 These Rules make it the owner of the authentication registers, if a locker owns them (<<Zkl-ISA-unpriv.adoc#KLE-auth-reg-association>>).
 If the field of the managed locker that the saving mode owns is _Off_, keep its saved image: it remains the managed locker, which <<KLE-restore-order>> restores last or defers again.
 Otherwise, if there is a managed locker, save it first, with Form C or D `kl.mgmt` (Rule <<KLE-SR-nested-export-first>>). How depends on its _State_, read with `kl.getst`; transfer directly to memory (`kl.store` with `Xl` = `x0`) or through GPRs or vector registers, not through the KLIOBUF, which step 4 has yet to save:
@@ -224,7 +216,7 @@ Otherwise, if there is a managed locker, save it first, with Form C or D `kl.mgm
 . With `Zklio`:
 .. save `kliobuflen` and `kliobuftop` (`kl.getbl`, `kl.getbt`);
 .. if `kliobuflen` is non-zero, save the buffer contents with a `kl.output` whose `Xl` holds the saved `kliobuflen`, with `klnamedlocker` = 32, `klstart` = 0 and `kliobuftop` = `kliobuflen` (`kl.setnli 32`, `kl.setksi 0`, `kl.setbt` of the saved length), then write 0 to `kliobuflen` (`kl.setbli 0`).
-. For every locker other than the managed locker, act by its `*llockerstatus` field that the saving mode owns (<<Zkl-ISA-priv.adoc#KLE-CSR-llockerstatus>>); a locker without such a field counts as Dirty. Keep `klnamedlocker` = 32 between exports.
+. For every implemented locker other than the managed locker, act by its `*llockerstatus` field that the saving mode owns (<<Zkl-ISA-priv.adoc#KLE-CSR-llockerstatus>>); a locker without such a field counts as Dirty. Keep `klnamedlocker` = 32 between exports.
 ** Clean or _Off_: keep its saved image;
 ** Dirty and _Unconfigured_: erase its saved image;
 ** otherwise: save it as step 3 saves the managed locker.
@@ -245,7 +237,7 @@ If the handler clears a locker being provisioned or imported under Rule <<KLE-SR
 [[KLE-restore-order]]
 === Context Restore Order
 
-. Clear every locker for which no image is restored below, a locker whose restoration is deferred included, or all of them with `kl.clearall` (Rule <<KLE-SR-clear-before-lower-mode>>).
+. Clear every implemented locker for which no image is restored below, a locker whose restoration is deferred included, or all of them with `kl.clearall` (Rule <<KLE-SR-clear-before-lower-mode>>).
 . Set the Locality Secret CSRs to the values in force when the images were saved (<<KLE-save-order>>, <<Zkl-ISA-priv.adoc#KLE-CSR-locality-groups>>) before any import; restore a value of the context that differs from them, such as the `skllocality` of a guest, after the last import and before `KLS`. A later import of a deferred locker needs the same values around it.
 . Restore the lockers other than the managed locker (<<KLE-save-order>>), with `klnamedlocker` = 32 between imports.
 . With `Zklio`:
@@ -268,14 +260,14 @@ A handler that can neither resolve nor forward a KLE exception for which <<Zkl-I
 
 For KLE missing-CSK and locker-Off, which have no Error State, a handler issues no `kl.setste`: it resolves the exception, forwards it (for locker-Off, see <<Zkl-ISA-priv.adoc#KLE-CSR-llockerstatus>>), or terminates the process.
 A KLE fatal-error exception has no Error State either and cannot be resolved: the M-mode handler re-establishes the M-mode KLE state that the hart KLE state reset cleared (<<Zkl-ISA-priv.adoc#KLE-out-of-reset-priv>>) and reports the loss of their KLE state to the contexts that held it.
-If the condition persists (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-rbg-failure>>), its first KLE instruction or KLE CSR access raises the exception again, so it saves `mepc`, `mcause` and `mstatus` first; it then makes none until a KLE unit reset.
+If the condition persists (<<Zkl-ISA-unpriv.adoc#KLE-unit-activation>>), its first KLE instruction or KLE CSR access raises the exception again, so it saves `mepc`, `mcause` and `mstatus` first; it then makes none until a KLE unit reset.
 A KLE RBG-unavailable exception is resolved by re-executing the instruction after a delay that the handler chooses: the architecture does not report the recovery of the entropy source, and until then the instruction traps again (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-rbg-failure>>).
 A handler follows Rule <<KLE-SR-handler-duty>> for it only when it gives up.
 
 An M-mode handler resolves a KLE missing-CSK exception by establishing a CSK and re-executing the instruction (<<Zkl-ISA-priv.adoc#KLE-CSR-mklcfg>>).
-With `mtval` = 0, it establishes the CSK of the level that the platform uses most or, with `Smklmultcsk`, every CSK that it holds; an export or import at another level then traps again with 8 + L.
-With `mtval` = 8 + L, it establishes CSK~L~, through the `mklcsk` group under the first way or the secure hardware block under the second.
-With trapped selection it first writes L to `mklcfg`; with `Smklmultcsk` the exception has already selected L.
+With `mtval` = 0, it establishes the CSK of the mask that the platform uses most or, with `Smklmultcsk`, every CSK that it holds; an export or import at another mask then traps again with 8 + M.
+With `mtval` = 8 + M, it establishes CSK~M~, through the `mklcsk` group under the first way or the secure hardware block under the second.
+With trapped selection it first writes M to `mklcfg`; with `Smklmultcsk` the exception has already selected M.
 It keeps what re-establishes each CSK, one per level, in memory that only M-mode can access: the value under the first way, a handle or wrapped key under the second.
 
 // ///////////////////////////////////////////////////////////////////
@@ -287,6 +279,7 @@ These provisioning, import and export sequences provide a starting point for lib
 
 Registers::
 GPR `t0` holds the number of the locker to be provisioned, imported or exported, or 32 for the locker that `klnamedlocker` names, and GPR `t6` points to the 16-byte aligned memory location of the PI or SCC (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-management-check-order>>).
+The caller must choose an implemented locker; the 0–31 namespace does not imply that all of its slots exist.
 The MDH is loaded and stored with `ld` and `sd`, and passed in the GPR pair `s5:s4`; on RV32 it takes a GPR quartet (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-multiple-GPRs>>).
 
 Selecting the locker::
@@ -649,7 +642,8 @@ The architecture does not enforce these sequences or their order.
 == Code for the Machines
 
 The listings of <<KLE-machine-code-examples>> are RV64 code for the V extension (`VLEN` {ge} 128) and Zbb; locker `K0` is the target, and <<KLE-pseudocode-ECDH-KDF>> also uses `K1` and `K2`.
-On a hart with `VLEN` = 64 (<<Zkl-ISA-unpriv.adoc#KLE-unpriv-exts-overview>>), a 128-bit operand needs a register group: code selects `LMUL` {ge} 2 and vector register numbers that are multiples of it (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-vector-legality>>), and checks the `vl` that `vsetvli` grants before it issues a KLE instruction.
+Each listing assumes that the lockers it names are implemented.
+On a hart with `VLEN` = 64 (<<Zkl-ISA-unpriv.adoc#KLE-unpriv-exts-overview>>), a 128-bit operand needs a register group: code selects `LMUL` {ge} 2 and vector register numbers that are multiples of it (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-vector-MDH-operand>>), and checks the `vl` that `vsetvli` grants before it issues a KLE instruction.
 Arguments arrive in `a0`–`a6`; `error` is the caller's error handling, not shown, which erases the output buffer of a decryption before it reports (Rule <<KLE-SR-unverified-plaintext>>).
 `import_scc n, rs` stands for the import code of <<KLE-import-code>> with `t0` = `n` and `t6` = `rs`. It changes `vtype`, but no `a` register.
 Most examples have `b` = 128: a 16-byte block is processed with `vl` = 16 and SEW = 8, so `KLLEN` = 128, and a shorter piece of `p` bytes with `vl` = `p`, so `KLLEN` = 8 {times} `p`.

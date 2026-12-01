@@ -21,10 +21,16 @@ def ks_block(content, j): return v2b(content ^ ((j + 1) * 0x0101010101010101), 1
 class KLE2(KLE):
     def __init__(s, *a, **kw):
         KLE.__init__(s, *a, **kw)
-        s.zklio = False; s.kliobuflen = 0; s.kliobuftop = 0; s.iobuf = bytearray(256)
+        s._zklio = False; s.kliobuflen = 0; s.kliobuftop = 0; s.iobuf = bytearray(256)
         s.siv = s.impqual = s.siv2 = 0; s.fmt_min_prot = 0; s.vext = True; s.csk_hardwired = s.csk_method in (3, 4); s.debug = False; s.debug_auth = False; s.rbg_dead = False; s.rbg_slow = False; s.persist = False; s.uses_rbg = True
-        s.kls = 1; s.priv = 'M'; s.stateen = True; s.fatal = False; s.lstat = [1] * 32; s.kleemu = False; s._exm = False
-        s.maxiobuf_reset = s.maxiobuf = 256
+        s.kls = 1; s.priv = 'M'; s.stateen = True; s.fatal = False; s.lstat = [1] * len(s.L) + [0] * (32 - len(s.L)); s.kleemu = False; s.emulated_machines = set(); s._exm = False
+        s.maxiobuf_reset = 256; s.maxiobuf = 0
+    @property
+    def zklio(s): return s._zklio
+    @zklio.setter
+    def zklio(s, v):
+        s._zklio = v
+        if v and hasattr(s, 'maxiobuf') and s.maxiobuf == 0: s.maxiobuf = s.maxiobuf_reset
     # ---- privileged gates (<<KLE-KLS-field-in-mstatus>>, <<KLE-CSR-llockerstatus>>, <<KLE-exception-codes>>)
     def _pre1(s):
         if s.kls == 0 or (s.priv != 'M' and not s.stateen): raise IllegalInstruction('first group: KLS Off or stateen denial')
@@ -36,6 +42,7 @@ class KLE2(KLE):
         if k is not None and not s._exm: s._off(k)
         return k
     def _off(s, k):
+        s.check_lockers(k)
         if s.priv != 'M' and s.lstat[k] == 0: raise Trap('locker_off')
     def getmd(s, kd, r=0, part='md'): s._pre1(); return KLE.getmd(s, kd, r, part)
     def exec(s, kd, r=0): s.common(); return KLE.exec(s, kd, r)
@@ -62,15 +69,15 @@ class KLE2(KLE):
         try: return KLE2._mgmt(s, kd, immed, r, form, md)
         finally: s._exm = False
     def clone(s, d, src):
-        s.common(); d, src = (s.nl if d == 'NL' else d), (s.nl if src == 'NL' else src)
+        d, src = s._two(d, src)
         if d != src and d != NONE and src != NONE: s._off(src); s._off(d)      # neither access exempt: trap before clearing Kd
         return KLE2._clone(s, d, src)
     def rename(s, d, src):
-        s.common(); d, src = (s.nl if d == 'NL' else d), (s.nl if src == 'NL' else src)
+        d, src = s._two(d, src)
         if d != src and d != NONE and src != NONE: s._off(src); s._off(d)      # neither access exempt: trap before discarding Kd
         return KLE.rename(s, d, src)
     def swap(s, d, src):
-        s.common(); d, src = (s.nl if d == 'NL' else d), (s.nl if src == 'NL' else src)
+        d, src = s._two(d, src)
         if d != src and d != NONE and src != NONE: s._off(src); s._off(d)
         return KLE.swap(s, d, src)
     def snap(s): return (tuple((l.mdh, l.content) for l in s.L), s.nl, s.start, s.kliobuflen, s.kliobuftop, bytes(s.iobuf))
@@ -91,10 +98,11 @@ class KLE2(KLE):
         if not s.zklio: raise IllegalInstruction('m9: kliobuftop does not exist without Zklio')
         s.kliobuftop = min(v, s.kliobuflen)
     def w_maxiobuflen(s, v):
-        if not s.zklio: return
-        s.maxiobuf = max(16, min(v, s.maxiobuf_reset))
+        s.maxiobuf = 0 if not s.zklio and v == 0 else max(16, min(v, s.maxiobuf_reset))
         if s.kliobuflen > s.maxiobuf: s.kliobuflen = s.kliobuftop = 0; s.iobuf = bytearray(len(s.iobuf))
-    def r_maxiobuflen(s): return s.maxiobuf if s.zklio else 0
+    def r_maxiobuflen(s): return s.maxiobuf
+    def r_klmaxiobuflen(s): return s.maxiobuf
+    def w_klmaxiobuflen(s, v): raise IllegalInstruction('klmaxiobuflen is URO')
     # ---- serialized image
     def img(s, k):
         l = s.L[k]
@@ -170,10 +178,16 @@ class KLE2(KLE):
         return KLE.size(s, kd, r, form, md)
     def avail(s, kd=0, r=0, form='A', md=0):
         s._pre1()
-        if form != 'A' and s.kleemu:
+        if form == 'A':
+            k = s.tgt(kd, r)
+            if k is None or mdh_get(s.md(k), 'State') == 0: return 0
+            m = s.md(k)
+        else:
             m = md & (mask(64) if form == 'B' else mask(128))
             early = mdh_get(m, 'Version') in (1, 2) or mdh_get(m, 'Reserved18') or mdh_get(m, 'KeyType') == 3
-            if not early and mdh_get(m, 'Machine') not in CONTENT: raise IllegalInstruction('kleemulation')
+            if early: return 0
+        if s.kleemu and mdh_get(m, 'Machine') not in CONTENT:
+            return 2 if mdh_get(m, 'Machine') in s.emulated_machines else 0
         return KLE.avail(s, kd, r, form, md)
     # ---- Locker checks of mv / load / store (<<KLE-mv-locker-checks>>)
     def _lock(s, inbound):
@@ -227,6 +241,7 @@ class KLE2(KLE):
     # ---- memory instructions
     def _mem_pre(s, mem, addr, xl, store):
         s.common()
+        s.check_lockers(s.nl)
         if s.nl != NONE and xl: raise IllegalInstruction('Xl != 0 with a locker')
         if s.nl == NONE: return
         s._off(s.nl)                                       # GR12 item 6 precedes item 8
@@ -309,7 +324,6 @@ class KLE2(KLE):
         l.mdh = mdh_put(l.mdh, 'State', 54 if ok else 55); return mdh_get(l.mdh, 'State')
     # ---- checkpointable operation (GR36-58): M_SIG State 3
     def lr(s, kd=0, budget=2):
-        l0 = s.L[kd]
         r = s.usage(kd, 0, None)
         if r != 'ok' or mdh_get(s.md(kd), 'State') != 3 or mdh_get(s.md(kd), 'Machine') != M_SIG: return r
         l = s.L[kd]; l.steps = getattr(l, 'steps', 0) + budget
@@ -332,8 +346,7 @@ class KLE2(KLE):
             s.L[d].steps = 0; s.L[d].mdh = mdh_put(s.md(d), 'MachineUse', 0)
     # ---- kl.derive (GR27-GR31.2)
     def derive(s, d, src, length):
-        s.common()
-        d, src = (s.nl if d == 'NL' else d), (s.nl if src == 'NL' else src)
+        d, src = s._two(d, src)
         if d == src and d != NONE: raise IllegalInstruction('same locker')
         if d == NONE or src == NONE: return 'inert'
         ms, md_ = s.md(src), s.md(d)
@@ -387,7 +400,7 @@ class KLE2(KLE):
         return 'ok'
     # ---- reset (<<KLE-out-of-reset-unpriv>>)
     def reset(s, unit=True):     # unit: KLE unit reset; else a hart KLE state reset only (<<KLE-reset-and-m-mode-only>>)
-        for k in range(32): s.free(k)
+        for k in range(len(s.L)): s.free(k)
         s.pool = []; s.nl = NONE; s.start = 0; s.slots = s.slots + 0
         s.kliobuflen = s.kliobuftop = 0; s.iobuf = bytearray(len(s.iobuf)); s.siv = s.impqual = s.siv2 = 0
         if not s.csk_hardwired: s.csk = False; s.csk_levels.clear()
