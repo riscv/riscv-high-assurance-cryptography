@@ -117,32 +117,13 @@ An SCC leaves in clear only its MDH, its tags `SIV` and `SIV2`, `IMPQUAL`, and i
 
 [[KLE-definition-image]]
 An _image_ is the complete external byte-string representation used to provision, save or restore a locker: its MDH followed by any authentication fields and Content that its format requires (<<KLE-management-formats-and-states>>).
-_Valid_ names the class of locker States defined in <<KLE-states-valid>>; a _Valid locker_ is a locker in that class.
-An SCC is the image of a CC exported from a Valid locker for saving and restoration.
+An SCC is the image of a CC exported from a Valid locker (<<KLE-def-state-classes>>) for saving and restoration.
 The image of a locker in an Error State consists only of its unauthenticated MDH, with no authentication fields or Content (<<KLE-error-state-transfer>>).
 
 [horizontal]
 [[KLE-ISA-Principle-no-privilege-elevation,P16]]P16:: _No operation yields a key that its CC keeps confidential, or widens a policy._
 
 <<KLE-ISA-Principle-no-privilege-elevation>> also underlies NIST's key-management recommendations on the associations of a key with its usage and related information (NIST SP 800-57 Part 1 Rev. 5 cite:[nist-SP-800-57-p1-r5], §§6.2.1.4 and 6.2.1.6) and on the cryptographic strength, separation and context binding of derived keys (NIST SP 800-108 Rev. 1, Update 1 cite:[nist-SP-800-108-r1], “Security Considerations”).
-
-Usage policies restrict instructions that use the secrets in CCs; they do not restrict operations that export and import CCs.
-Software builds save and restore sequences from these operations, so that usage policies cannot prevent it from reclaiming locker resources (Principles <<KLE-ISA-Principle-availability>> and <<KLE-ISA-Principle-persistence>>).
-Export and import still follow the State admission rules, including the rules for inert lockers and nested operations on lockers in Configuration States (<<KLE-locker-management>>, <<KLE-management-formats-and-states>>).
-
-Definition: _Instruction Classes and Usage Control_.::
-+
---
-(((Cryptographic Context, usage control)))
-(((Cryptographic Context, management operations)))
-(((Cryptographic Context, usage operations)))
-KLE distinguishes *management* operations from *usage* operations on CCs and lockers.
-(((Cryptographic Context, export)))
-Management comprises *provisioning*, SCC *import*, and *export* of a locker as an SCC.
-*Clearing* frees a locker and deletes its secrets through a separate configuration instruction.
-These operations neither use locker secrets for Machine operations nor change a Valid locker's Machine or Usage Control policies (<<KLE-states-valid>>), except through defined narrowing, provisioning and import.
-Usage operations comprise cryptographic operations and state changes; _Usage Control_ policies restrict only these, keeping management and clearing less restricted to prevent denial of service.
---
 
 Definition: _Localities_.::
 (((Cryptographic Context, Locality)))
@@ -154,31 +135,57 @@ These Principles and Definitions determine the architecture.
 [[KLE-classes-overview]]
 === Classes, Outcomes and Progress
 
-The Rules (<<KLE-ISA-rules>>) build on classifications defined with their subjects:
+The Rules (<<KLE-ISA-rules>>) use the following classes of States, instructions, outcomes and progress, which later sections detail.
 
-* _State classes_: _Unconfigured_, _Valid_, _Error_, _Configuration_ and _Inert_ (<<KLE-State-field>>);
-* _instruction classes_: _Usage_, _Memory_ and _Configuration_, the last divided into _inspection_, _destructive_, _transfer_ and _narrowing_ instructions (<<KLE-instructions-detailed>>);
-* _outcomes_: every instruction performs its operation, raises an exception, falls through or enters an Error State (<<KLE-outcomes>>);
-* _Forms_ A–D, which place the operands of `kl.exec`, and, with `Zklio`, their KLIOBUF substitutions (<<KLE-instruction-exec>>, <<KLE-usage-input-output>>);
-* _progress_: interruptible, checkpointable and uninterruptible instructions, which record progress in `klstart` (<<KLE-CSR-klstart>>, <<KLE-GR-interruptibility-classes>>).
+[[KLE-def-state-classes]]Definition: _State Classes_.::
+The _State_ field of a locker's MDH (<<KLE-State-field>>) places the locker in one of four classes:
++
+--
+* _Unconfigured_: the locker holds no CC;
+* _Valid_: the locker holds a CC that its Machine can use; a newly provisioned CC is in State _Ready_, and the Machine defines the other Valid States and the transitions between them;
+* _Configuration_: the locker is being provisioned, exported or imported;
+* _Error_: the locker reports an error; its Content has been cleared, and only its MDH remains.
+--
++
+An Unconfigured locker and a locker in an Error State hold no Content: they are _inert_ (<<KLE-def-inert>>).
 
-The Rules establish these invariants together:
+[[KLE-def-instruction-classes]]Definition: _Instruction Classes and Usage Control_.::
++
+--
+(((Cryptographic Context, usage control)))
+(((Cryptographic Context, management operations)))
+(((Cryptographic Context, usage operations)))
+(((Cryptographic Context, export)))
+_Usage_ instructions operate the Machine of a Valid locker: `kl.exec` performs a cryptographic operation, `kl.setst`, other than `kl.clear` and `kl.clearall`, changes the State of the Machine, and `kl.derive` moves a secret from one locker into another (<<KLE-instruction-properties>>).
+_Usage Control_ policies restrict only these instructions.
 
-[[KLE-rule-invariants]]
-.Invariants that the Rules establish
-[cols="^2,<20,<8",options="header"]
-|===
-| | Invariant | Rules
-| I1 | _Secrets flow downhill_ (<<KLE-ISA-Principle-hidden-keys>>, <<KLE-ISA-Principle-no-privilege-elevation>>): a secret leaves a locker only inside an SCC, as a `kl.exec` output that its Machine defines, or by a `kl.derive` into a locker whose policies are at least as strict. | <<KLE-GR-no-extraction>>–<<KLE-GR-scc-clear-blocks>>, <<KLE-GR-derive-check-order>>–<<KLE-GR-sealed>>, <<KLE-GR-sysfmt-import-only>>–<<KLE-GR-sysfmt-completion>>, <<KLE-GR-single-share>>–<<KLE-GR-skid-resolution>>
-| I2 | _Exceptions are precise_: they have no effect beyond those that Rule <<KLE-exception-state-change>> lists. | <<KLE-exception-state-change>>, <<KLE-GR-derive-rule-both-fixed-size>>, <<KLE-GR-interruptibility-classes>>, <<KLE-GR-rbg-failure>>
-| I3 | _Errors live in the locker_: an instruction that enters an Error State retires, keeps the committed prefix, zeroes the unwritten output and clears the Content. | <<KLE-GR-outcomes>>, <<KLE-GR-clear-locker-content-error-state>>
-| I4 | _Inert lockers are no-ops_: an instruction on an inert locker falls through, except in the cases that <<KLE-insn-outcomes-inert>> lists. | <<KLE-GR-outcomes>>, <<KLE-GR-outcome-inert>>
-| I5 | _Progress is prefix-complete_ (<<KLE-ISA-Principle-prefix-complete>>): an interruptible instruction that halts commits a prefix of its transfer, which `klstart` records, and resumes from it. | <<KLE-GR-vector-MDH-operand>>, <<KLE-GR-transfer-window-checks>>, <<KLE-GR-interruptibility-classes>>–<<KLE-GR-resumability-options>>
-| I6 | _Management is always available_ (<<KLE-ISA-Principle-management-architectural>>, <<KLE-ISA-Principle-availability>>): every State admits the instructions that inspect, clear or reconfigure a locker, and every Valid, Error or Configuration State admits an export. | <<KLE-GR-admitted-every-state>>, <<KLE-GR-outcome-config-state>>
-| I7 | _Asynchrony is invisible to program order_: a handler observes a KLE instruction as completed or precisely halted. | <<KLE-GR-resumability-options>>, <<KLE-GR-conflicting-access-rule>>, <<KLE-rule-memory-instruction-decomposed>>–<<KLE-GR-memory-dependencies>>
-| I8 | _Checks are staged_: the locker-state-independent checks come first, then the State class, then the Machine, then the transfer window; the first failing check decides the outcome. | <<KLE-GR-management-check-order>>, <<KLE-GR-admitted-every-state>>, <<KLE-GR-transfer-window-checks>>, <<KLE-GR-derive-check-order>>
-| I9 | _The Machine governs only Valid States, within architectural bounds_: it defines the usage instructions, Forms and transitions that a Valid State admits, and no other. | <<KLE-GR-valid-state-admission>>–<<KLE-GR-checkpointable-admission>>, <<KLE-GR-transition-triggers>>
-|===
+_Configuration_ instructions manage lockers whatever their Machine.
+They _inspect_ a locker without changing it, _clear_ it, which deletes its secrets, _narrow_ its policies, or perform *management*: *provisioning* writes a new CC into a locker, *export* saves a locker as an SCC, and *import* restores one, while management _transfers_ move the image in or out.
+They use no locker secret for a Machine operation, and change a Valid locker's Machine or Usage Control policies only by narrowing, provisioning and import.
+
+_Memory_ instructions move data between memory and a locker or the KLIOBUF; some of them are management transfers (<<KLE-Memory-Model>>).
+--
+
+Usage Control thus never prevents software from saving and restoring lockers to reclaim their resources (Principles <<KLE-ISA-Principle-availability>> and <<KLE-ISA-Principle-persistence>>); export and import still follow the State admission rules (<<KLE-locker-management>>, <<KLE-management-formats-and-states>>).
+
+[[KLE-def-outcomes]]Definition: _Outcomes_.::
+Each execution of a KLE instruction has one of these outcomes, which <<KLE-outcomes>> details:
++
+--
+* it performs its _operation_;
+* it raises an _exception_, which leaves the locker unchanged except as Rule <<KLE-exception-state-change>> states;
+* [[KLE-fall-through-outcome]](((Fall-Through Outcome)))it _falls through_: it performs no Machine operation and raises no exception, as on an inert locker, and has only the effects that Rule <<KLE-GR-outcomes>> states, such as zeroing its output; or
+* it puts the locker into an _Error State_, for instance because the Machine does not admit it or an authentication fails; the instruction retires and keeps the work that it has already committed.
+--
+
+[[KLE-def-progress]]Definition: _Progress_.::
+An _uninterruptible_ instruction, the default, completes or has no effect beyond that of an exception.
+Two kinds can halt part-way, on an interrupt or exception, and resume when re-executed (Rule <<KLE-GR-interruptibility-classes>>):
++
+--
+* an _interruptible_ instruction transfers data, such as the blocks that a `kl.exec` encrypts or an image that a management transfer moves; it halts only after a whole unit, and the CSR `klstart` (<<KLE-CSR-klstart>>) records how far it has progressed;
+* a _checkpointable_ operation transfers no data but runs long, such as a key generation or a signature; the locker itself records its progress.
+--
 
 // ////////////////////////////////////////////////////////////////////
 
@@ -644,7 +651,7 @@ An _Unconfigured_ locker holds no Content beyond the MDH.
 
 [[KLE-locker-in-error-state]]Definition: _Error State_.::
 (((KLE, Machine, error states)))
-A locker is in an _Error State_, which reports a KLE error, when _State_ is 0 and _StateExtension_ is 1–6: _StateExtension_ holds the code of the Error State (<<KLE-stateexts-error>>).
+A locker is in an _Error State_ when _State_ is 0 and _StateExtension_ is 1–6: _StateExtension_ holds the code of the Error State (<<KLE-stateexts-error>>).
 A locker in an Error State holds no Content beyond the MDH, whose other fields keep their values except as Rule <<KLE-GR-clear-locker-content-error-state>> states.
 Entering an Error State overwrites _StateExtension_ with its code, and no Machine defines a value of _StateExtension_ at _State_ 0.
 The Error-State image of such a locker (<<KLE-error-state-transfer>>) consists only of the MDH.
@@ -654,7 +661,7 @@ An _Inert_ locker is an _Unconfigured_ locker, a locker in an Error State, or th
 
 Without `Zklexpire`, no locker can be in Error State _Expired_, and a PI, SCC, PCCC or Error-State image whose MDH carries _StateExtension_ 6 at _State_ 0 is invalid.
 
-A locker being provisioned, exported or imported is in one of the following _Configuration_ States:
+The _Configuration_ States are:
 
 [[KLE-SC-sealing-status]]
 .Global CC State Numbers: Configuration States
@@ -777,7 +784,7 @@ An export uses the _AuxDataLen_ of the MDH, which the implementation keeps up to
 === _UsagePolicy_
 
 _UsagePolicy_ determines which privilege modes may use the locker.
-Usage Control applies only to the _usage instructions_ that <<KLE-instruction-properties>> lists, which use the Machine in a locker to operate on the locker's internal state, or to expose it, as a `kl.exec` that produces output does.
+Usage Control applies only to the usage instructions (<<KLE-def-instruction-classes>>) that <<KLE-instruction-properties>> lists.
 
 Bits 0–4, when set, allow usage in U-mode (VU-mode included), VS-mode, S-mode (HS-mode with the H extension), M-mode, and Debug mode, respectively.
 A clear bit denies its mode, so a zero _UsagePolicy_ admits no mode: software sets each permission deliberately.
@@ -1085,7 +1092,7 @@ A value invalid for a Machine is detected only when an instruction that uses the
 KLE has no intrinsic element length and no counterpart of the EGW or EGS of the vector crypto extension, or of the EEW of the vector extension.
 Its instructions, such as `kl.exec`, are architecturally decoupled from the operations that the KLE unit performs for them.
 `klstart` is a byte count.
-Machines or their implementations record progress that is not byte-structured, such as that of the point multiplications and signature operations of <<Zkl-ISA-machines.adoc#KLE-ECC>> and <<Zkl-ISA-machines.adoc#KLE-PQC>>, in their progress field, in _MachineUse_ (Rule <<KLE-GR-long-running-progress>>).
+Checkpointable operations record their progress in _MachineUse_ instead (Rule <<KLE-GR-long-running-progress>>).
 
 Like `vstart` in the V extension, `klstart` is the position within the _transfer window_ of `kl.exec` at which processing starts or resumes: bytes [0, `kliobuftop`-1] for a KLIOBUF operand, with `kliobuflen` non-zero, and [0, `VL` {times} `SEW`/8 - 1] for a vector operand.
 The memory instructions and `kl.mvin` and `kl.mvout` define their own windows (<<KLE-iobuf-transfer-window>>, <<KLE-serialized-image>>).
@@ -1113,7 +1120,24 @@ The named locker serves two purposes:
 
 An instruction that addresses the named locker while `klnamedlocker` is 32 falls through (Rule <<KLE-GR-outcome-inert>>).
 
-Rule <<KLE-GR-klnamedlocker-updates>> lists the events that change `klnamedlocker`, Rules <<KLE-GR-klnamedlocker-override>> and <<KLE-GR-outcome-inert>> state how instructions use it, and <<Zkl-software.adoc#KLE-pseudocode-examples>> provides guidelines for software.
+[[KLE-named-locker-rules]]
+[horizontal]
+[[KLE-GR-klnamedlocker-updates,R21]]R21:: Besides writes by software, through the CSR or `kl.setnl` and `kl.setnli` (<<KLE-instruction-getter-setter>>), only the instructions of <<KLE-klnamedlocker-updates-table>> affect `klnamedlocker`.
+
+[[KLE-klnamedlocker-updates-table]]
+.Instructions that update `klnamedlocker`
+[width="100%",cols="<75%,<25%",options="header"]
+|===
+| Instruction | `klnamedlocker` becomes
+| A `kl.mgmt` that names a locker and raises no exception, whether it opens, completes or falls through on an inert locker (an _Unconfigured_ or Error-State one) | The number of that locker
+| A `kl.mgmt` that reaches the destructive step of a provisioning or import opening, even if it then raises an exception (Rule <<KLE-exception-state-change>>) | The number of that locker
+| Any other `kl.mgmt` that raises an exception | Unchanged
+| A `kl.mgmt` issued with `KLNL` while `klnamedlocker` is 32, which falls through (Rule <<KLE-GR-outcome-inert>>) | 32, unchanged
+| A destructive configuration instruction other than `kl.mgmt` and `kl.swap` that clears or overwrites the named locker as its destination, by number or as `KLNL` and whatever its _State_, even if it then raises an exception; `kl.clearall` | 32
+| A `kl.rename` on two lockers whose source is the named locker, or a `kl.swap` on two lockers one of which is the named locker, whatever their States, an _Unconfigured_ one included (<<KLE-instruction-clone>>) | The number of the other locker
+|===
+
+Rules <<KLE-GR-klnamedlocker-override>> and <<KLE-GR-outcome-inert>> state how instructions use `klnamedlocker`, and <<Zkl-software.adoc#KLE-pseudocode-examples>> provides guidelines for software.
 
 // ////////////////////////////////////////////////////////////////////
 
@@ -1122,14 +1146,9 @@ Rule <<KLE-GR-klnamedlocker-updates>> lists the events that change `klnamedlocke
 == Instructions
 
 _This section specifies only the semantics and encodings of the unprivileged KLE instructions, not their behavior in the various States of the Machines, how they respect usage policies, how they use randomness, how they access memory, or whether they are interruptible.
-<<KLE-ISA-rules>> groups the rules that govern these aspects._
+<<KLE-ISA-rules>> groups the rules that govern these aspects across instructions._
 
 Where an instruction's behavior depends on a rule, its description states that behavior and references the rule.
-
-[[KLE-fall-through-outcome]]Definition: _Fall-Through Outcome_.::
-(((Fall-Through Outcome)))
-A Fall-Through Outcome performs no Machine operation and raises no exception.
-Rule <<KLE-GR-outcomes>> specifies its other effects, including zeroing an output window, writing 0 to `klstart`, and updating `klnamedlocker` where required.
 
 [[KLE-general-rules-instructions]]
 === General Rules Governing Encoding and Arguments
@@ -1358,6 +1377,34 @@ Without `Zklv`, only Form D is supported: Forms A–C raise an illegal-instructi
 
 // ////////////////////////////////////////////////////////////////////
 
+[[KLE-usage-input-output]]
+=== Zklio
+
+With `Zklio`, the KLIOBUF can replace the vector operands of `kl.exec`, so that code runs on cores without vector registers; `kl.setst` and `kl.mgmt` use Form D instead of Form C.
+
+[horizontal]
+[[KLE-GR-substitution,R10]]R10:: With `Zklio`, every Form of `kl.exec` that reads inputs from or writes outputs to vector registers (the _native_ Form in its Machine and State) admits a _substitution_: a Form D `kl.exec` that uses the KLIOBUF in their place, however the Machine describes the use of the native Form.
+Rule R10.1 states its operands, and Rule <<KLE-GR-transfer-window-checks>> its failures.
+
+[horizontal]
+[[KLE-GR-substitution-operands,R10.1]]{eightnbsp}R10.1:: _Operands._ Where a Form A or B `kl.exec` expects a vector input, its substitution takes the input from [`klstart`, `kliobuftop`-1] instead of a vector register.
+Where a Form A or C `kl.exec` expects a vector output, its substitution writes it to [`klstart`, `kliobuftop`-1] (Rule <<Zkl-ISA-machines.adoc#KLE-MGR-clear-output>>).
+A Form A substitution writes each block's output over its input.
+
+[horizontal]
+[[KLE-GR-iobuf-configured,R11]]R11:: These instructions access the KLIOBUF and require it to be configured, with a non-zero `kliobuflen`, even for an empty transfer window:
++
+--
+* a `kl.load` or `kl.store` issued with `klnamedlocker` = 32 and `Xl` {ne} 0 (`kl.input`, `kl.output`), which names no locker and never falls through;
+* the KLIOBUF variants of `kl.mvin` and `kl.mvout`; and
+* a substitution that is not a wrong Form (Rule <<KLE-GR-form-mismatch>>).
+--
++
+Without `Zklio`, the KLIOBUF is never configured.
+An unconfigured KLIOBUF is a ground of the <<KLE-third-group-ILL-grounds>> for `kl.input` and `kl.output`, and, with `Zklio`, of the <<KLE-fourth-group-ILL-grounds>> for the others.
+
+// ////////////////////////////////////////////////////////////////////
+
 [[KLE-instruction-mv]]
 === kl.mvin and kl.mvout
 
@@ -1503,7 +1550,7 @@ Description::
 +
 --
 `kl.setst` advances locker `Kd`'s Machine, for example through hash initialization, absorption and finalization.
-It normally enters the State named by `#immed7`, but may complete in another State as <<KLE-State-management>> and the Machine specify.
+It normally enters the State named by `#immed7`, but may complete in another State as <<KLE-GR-transition-triggers>> and the Machine specify.
 It may also set orthogonal state information, possibly required by a later State.
 
 For all Machines, `#immed7` takes these values:
@@ -2093,22 +2140,70 @@ A key field is a destination only in _Ready_ or in a State that the Machine name
 
 [[KLE-admitted-pairs,Admitted Pairs]]Definition: _Admitted pairs_.::
 An _admitted pair_ consists of a source and a destination endpoint; the MDH of each locker, not an operand of `kl.derive`, determines its endpoint.
-Rules <<KLE-GR-shared-secret>> and <<KLE-GR-exec-implies-unrestricted>> admit two families of pairs, Rule <<KLE-GR-sealed>> narrows them for a sealed source, and these Rules state for each whether the transfer is restricted or unrestricted (<<KLE-derive-pairs-table>>).
+<<KLE-derive-pairs-table>> lists the admitted pairs and whether each transfer is restricted or unrestricted.
 No other pair is admitted (Rule <<KLE-GR-derive-pairs>>).
 // Before the simplification of the admissible pairs, the sentence above continued:
 // a Machine may define further pairs, which narrow but never relax any policy and respect Rule <<KLE-GR-shared-secret>>.
 An admitted pair fixes the semantics of the transfer and its updates to the two States (Rules <<KLE-GR-derive-rule-both-fixed-size>>–<<KLE-GR-sealed>>); `kl.derive` requires `klstart` = 0 (Rule <<KLE-GR-checks>>) and writes 0 to it unless it raises an exception (Rule <<KLE-GR-outcomes>>), and changes no other state of the hart (<<KLE-instruction-properties>>).
 
-Let `length` be the value in the auxiliary GPR, and `eff_length` the number of bytes transferred (Rule <<KLE-GR-derive-rule-both-fixed-size>>): min(`length`, `dest_length`) for a destination field of `dest_length` bytes, and `length` otherwise.
+Let `length` be the value in the auxiliary GPR, and `eff_length` the number of bytes transferred (Rule <<KLE-GR-derive-rule-both-fixed-size>>): min(`length`, `dest_length`) for a destination field of `dest_length` bytes, which is zero-filled beyond them, and `length` otherwise.
 `kl.derive` moves `eff_length` bytes from the source endpoint to the destination endpoint without exposing them to software: the output of one Machine becomes an input of another, possibly a key field or a `kl.exec` input, as the admitted pairs allow.
 `Xs2` = `X0` gives `length` = 0, and Rule <<KLE-GR-checks>> gives the outcome when `length` is zero or short.
 
 A transfer is _unrestricted_ only where software could also obtain the moved data by issuing `kl.exec` instructions, as for the `kl.exec` outputs of Rule <<KLE-GR-exec-implies-unrestricted>> and for a shared secret whose export through `kl.exec` its Machine allows.
-Otherwise it is _restricted_, as for any other shared secret (Rule <<KLE-GR-shared-secret>>) and for a sealed source (Rule <<KLE-GR-sealed>>).
 
 Source and destination must be different lockers; otherwise an illegal-instruction exception is raised.
-Both lockers are checked before any state change or transfer: first under Rule <<KLE-GR-derive-check-order>>, the source before the destination, then under Rules <<KLE-GR-checks>> and <<KLE-GR-narrowing>>.
 --
+
+[[KLE-derivation-rules]]
+==== Rules of kl.derive
+
+[horizontal]
+[[KLE-GR-derive-check-order,R27]]R27:: _Check order._ Each condition of Rule <<KLE-GR-outcome-valid-state>>, starting with the State class (Rule <<KLE-GR-state-dependent-checks>>), is checked first on the source of a `kl.derive` and then on its destination, before the next condition.
+A condition that applies to both lockers takes effect on both; one that applies to the source only leaves the destination unchanged.
+Item 4 of Rule <<KLE-GR-outcome-valid-state>> applies only to a _MachinePolicy_ that does not admit `kl.derive` and to States _Success_ and _Failure_ (Rule <<KLE-GR-to-ready>>); items 2 and 3 of Rule <<KLE-GR-checks>> check whether any other State is an endpoint.
+The checks of Rule <<KLE-GR-checks>>, in the order that it states, and then those of Rule <<KLE-GR-narrowing>> follow.
+
+[[KLE-GR-checks,R29]]R29:: After the checks of Rule <<KLE-GR-outcome-valid-state>>, the following checks are made in order.
+The first check that fails transitions the locker, or lockers, that it names to Error State _Invalid_ (Rule <<KLE-GR-clear-locker-content-error-state>>) and ends the checks; nothing more is transferred:
+
+. `klstart` must be 0; otherwise the destination transitions.
+. The source must be a source endpoint; otherwise the source transitions.
+. The destination must be a destination endpoint, which a public field (Rule <<KLE-GR-scc-clear-blocks>>) never is; otherwise the destination transitions.
+. The pair must be admitted; otherwise both transition.
+. The effective length (Rule <<KLE-GR-derive-rule-both-fixed-size>>) must meet the length constraints of the destination, a final partial input unit included, and the `eff_length` bytes must fit its remaining capacity; otherwise the destination transitions.
+. A destination that receives a whole value must meet the length conditions of <<Zkl-ISA-machines.adoc#KLE-derive-whole-value-length>>; otherwise the destination transitions.
+. The source must be able to supply the `eff_length` bytes, a final partial output unit included (Rule <<KLE-GR-derive-rule-both-fixed-size>>), and `eff_length` must be at least 16 for a sealed source (Rule <<KLE-GR-sealed>>); otherwise the source transitions.
++
+Apart from that failure outcome, these checks change nothing.
+The checks on the transferred values are made per unit (Rule <<KLE-GR-derive-rule-both-fixed-size>>).
+
+[[KLE-GR-narrowing,R30]]R30:: Before a nonempty _restricted transfer_ that Rule <<KLE-GR-checks>> admits begins, the destination transitions to Error State _Privilege Violation_, and nothing is transferred, if its _SCProtection_ does not include that of the source (<<KLE-SC-ordering>>), if its _Transparent_ bit is 1 and that of the source is 0 (<<KLE-Transparent-bit>>), or if the narrowing of its MDH by that of the source (<<KLE-Metadata-narrowing>>) fails.
+Otherwise the narrowed policies govern the transfer, but are written only with its first committed unit (Rule <<KLE-GR-derive-rule-both-fixed-size>>).
+
+[[KLE-GR-derive-rule-both-fixed-size,R28]]R28:: _Transfer size and progress._ `eff_length` is as <<KLE-instruction-derive>> defines it.
+Each endpoint advances as the `kl.exec` instructions that produce or consume the bytes would, except a field source.
+A field source is read from its first byte: byte `i` of the transfer is byte `i` of the field, and zero in the unused part of a final partial output unit.
+A field is the source of at most one `kl.derive`: with the first committed unit, its locker leaves the State in which the field is a source, as its Machine states, so that a later `kl.derive` finds no source endpoint: it fails Rule <<KLE-GR-checks>> item 2 or, if that State is _Success_, item 4 of Rule <<KLE-GR-outcome-valid-state>>.
++
+Every check that can raise an exception precedes the first unit.
+If a field fails a check when its transfer completes (Rule <<Zkl-ISA-machines.adoc#KLE-MGR-check-on-write>>), its locker takes the outcome that its Machine specifies, or else _Invalid_, and the instruction retires.
+The source keeps the effects of the units already transferred.
+
+[[KLE-GR-derive-pairs,R31]]R31:: _Admitted pairs._ A `kl.derive` makes either a _restricted transfer_, which narrows the destination by the source (Rule <<KLE-GR-narrowing>>), or an [[KLE-GR-unrestricted-no-narrowing,R31]]_unrestricted transfer_, which applies no policy narrowing.
+Rules R31.1–R31.3 in <<KLE-derive-pairs-table>> state the admitted pairs, with the destinations that <<Zkl-ISA-machines.adoc#KLE-derive-endpoints>> lists for each source; no other pair is admitted.
+
+[[KLE-derive-pairs-table]]
+.Admitted pairs of `kl.derive` (Rule <<KLE-GR-derive-pairs>>)
+[cols="^1,<5,<3,<5",options="header"]
+|===
+| Rule | Source | Transfer | Destinations
+.2+| [[KLE-GR-shared-secret,R31.1]]R31.1 | A shared secret of a key-agreement or key-encapsulation Machine whose Machine explicitly allows its export through `kl.exec` | Unrestricted, of its field .2+| A key field of a symmetric Machine, or the `kl.exec` input of a hash function, MAC or XOF; a shared secret moved by a restricted transfer reaches no other message input, not even one that a Machine defines
+| Any other shared secret, such as the ML-KEM `sharedkey` | Restricted
+| [[KLE-GR-exec-implies-unrestricted,R31.2]]R31.2 | The `kl.exec` output of a source Machine, unless its locker is sealed; no other `kl.exec` output is a source | Unrestricted | A key field of a symmetric Machine
+| [[KLE-GR-sealed,R31.3]]R31.3 | A _sealed source_: the shared secret of the _sealed variant_ of an Elliptic Curve or ML-KEM Machine (<<Zkl-ISA-machines.adoc#KLE-ECC>>, <<Zkl-ISA-machines.adoc#KLE-PQC-ML-KEM>>), or the output in _Hash_Output_ of a sealed locker | Restricted, of at least 16 bytes (Rule <<KLE-GR-checks>> item 7) | Those of the same source not sealed (R31.1, resp. R31.2), except the key of keystream generation, OFB or CMAC, and `K1 {vvert} K2` of nonce masking
+4+| A hash function, MAC or XOF locker becomes _sealed_ when a sealed source enters its message input or key, an HMAC `K0` included, so that every source that holds sealed material is itself sealed. A sealed source moves only under R31.3. A sealed locker emits no output through `kl.exec` and verifies no tag (<<Zkl-ISA-machines.adoc#KLE-hash-functions-MACs-XOFs>>, <<Zkl-ISA-machines.adoc#KLE-HMAC>>).
+|===
 
 // ////////////////////////////////////////////////////////////////////
 
@@ -2216,66 +2311,17 @@ Software does not use `kl.store` on an Error-State locker (<<KLE-error-state-tra
 [[KLE-ISA-rules]]
 == Rules
 
-These Rules implement the invariants of <<KLE-rule-invariants>>; other Rules govern individual instructions.
+These Rules apply across instructions; a Rule that governs a single instruction appears with that instruction.
 
-[[KLE-content-confidentiality]]
-=== Content Confidentiality
+[[KLE-admission-rules]]
+=== Admission by State Class
 
-// The following Rules protect the Content of a CC in two ways: it leaves a locker only sealed, and CCs that pertain only to certain chip families or devices cannot be disclosed to other chip families or devices.
-
-[horizontal]
-[[KLE-GR-no-extraction,R8]]R8:: Once the provisioning, or the base import of a system-specific format (<<KLE-system-specific-import>>), that binds a key to its Metadata completes, no instruction returns in clear the key or any other secret field of the Content, except as a `kl.exec` output that the Machine defines (Rule <<KLE-GR-exec-implies-unrestricted>>) or, with _Transparent_ = 1, in the clear blocks of an SCC (Rule <<KLE-GR-scc-clear-blocks>>).
-
-
-[[KLE-usage-input-output]]
-=== Zklio
-
-With `Zklio`, the KLIOBUF can replace the vector operands of `kl.exec`, so that code runs on cores without vector registers; `kl.setst` and `kl.mgmt` use Form D instead of Form C.
-
-[horizontal]
-[[KLE-GR-substitution,R10]]R10:: With `Zklio`, every Form of `kl.exec` that reads inputs from or writes outputs to vector registers (the _native_ Form in its Machine and State) admits a _substitution_: a Form D `kl.exec` that uses the KLIOBUF in their place, however the Machine describes the use of the native Form.
-Rule R10.1 states its operands, and Rule <<KLE-GR-transfer-window-checks>> its failures.
-
-[horizontal]
-[[KLE-GR-substitution-operands,R10.1]]{eightnbsp}R10.1:: _Operands._ Where a Form A or B `kl.exec` expects a vector input, its substitution takes the input from [`klstart`, `kliobuftop`-1] instead of a vector register.
-Where a Form A or C `kl.exec` expects a vector output, its substitution writes it to [`klstart`, `kliobuftop`-1] (Rule <<Zkl-ISA-machines.adoc#KLE-MGR-clear-output>>).
-A Form A substitution writes each block's output over its input.
-
-[horizontal]
-[[KLE-GR-iobuf-configured,R11]]R11:: These instructions access the KLIOBUF and require it to be configured, with a non-zero `kliobuflen`, even for an empty transfer window:
-+
---
-* a `kl.load` or `kl.store` issued with `klnamedlocker` = 32 and `Xl` {ne} 0 (`kl.input`, `kl.output`), which names no locker and never falls through;
-* the KLIOBUF variants of `kl.mvin` and `kl.mvout`; and
-* a substitution that is not a wrong Form (Rule <<KLE-GR-form-mismatch>>).
---
-+
-Without `Zklio`, the KLIOBUF is never configured.
-An unconfigured KLIOBUF is a ground of the <<KLE-third-group-ILL-grounds>> for `kl.input` and `kl.output`, and, with `Zklio`, of the <<KLE-fourth-group-ILL-grounds>> for the others.
-
-[[KLE-issue-checks]]
-=== Checks and Outcomes
-
-[horizontal]
-[[KLE-GR-management-check-order,R12]]R12:: At instruction issue, the _locker-state-independent checks_ come first, in this order; the first check that fails decides the instruction's outcome. Only the condition of item 8 depends on the locker, through its MDH:
-+
---
-. the <<KLE-first-group-ILL-grounds>>: illegal-instruction exception, or virtual-instruction exception where the group states it;
-. a pending fatal condition, after the wait of <<KLE-unit-activation>> if the KLE unit is not yet active: KLE fatal-error exception;
-. the <<KLE-second-group-ILL-grounds>>: illegal-instruction exception;
-. no configured CSK: KLE missing-CSK exception (<<KLE-CSK-requirements>>);
-. the _klnamedlocker check_: a locker operand, explicit or through `klnamedlocker` (Rule <<KLE-GR-klnamedlocker-override>>), that designates a locker that is not implemented (<<KLE-implemented-lockers>>): illegal-instruction exception. A reference that designates no locker skips item 6 and makes the instruction fall through after item 8 (Rule <<KLE-GR-outcome-inert>>);
-. an access to a locker whose `*llockerstatus` field in effect is _Off_, except as KLE locker-Off in <<KLE-exceptions-grounds>> states: KLE locker-Off exception;
-. the <<KLE-third-group-ILL-grounds>>: illegal-instruction exception;
-. for a `kl.load` or `kl.store` that designates a locker that is not inert, with a transfer window that is not empty: the address breakpoint of the first component access, then a load, resp. store, address-misaligned exception if the effective address is not 16-byte aligned (Rule <<KLE-GR-memory-instructions>>).
---
 [horizontal]
 [[KLE-GR-state-dependent-checks,R13]]R13:: _Admission by State class._ After Rule <<KLE-GR-management-check-order>>, the _locker-state-dependent checks_, including the <<KLE-fourth-group-ILL-grounds>>, follow Rules R13.1–R13.5 for admission and <<KLE-outcomes>> for outcomes.
 
 [horizontal]
-[[KLE-GR-admitted-every-state,R13.1]]{eightnbsp}R13.1:: _Every State._ The instructions that <<KLE-instruction-properties>> marks as admitted in _Every State_ are admitted regardless of the locker's State; no Machine may restrict them.
+[[KLE-GR-admitted-every-state,R13.1]]{eightnbsp}R13.1:: _Management is always available_ (<<KLE-ISA-Principle-management-architectural>>, <<KLE-ISA-Principle-availability>>). The instructions that <<KLE-instruction-properties>> marks as admitted in _Every State_ are admitted regardless of the locker's State; no Machine may restrict them.
 On an inert locker they act as Rule <<KLE-GR-outcome-inert>> states.
-The same column marks those that every Valid State admits whatever its Machine (Rules <<KLE-GR-config-valid-state>>, <<KLE-GR-to-ready>>), those that a Valid State admits only as its Machine defines (Rule <<KLE-GR-valid-state-admission>>), and those admitted only in Configuration States (Rules <<KLE-GR-outcome-config-state>>, <<KLE-GR-zkl-load-mv-allowed>>).
 
 [[KLE-instruction-properties]]
 .State modification and usage control, per instruction
@@ -2312,153 +2358,11 @@ Completing: the Configuration State of its operation. | Vector Forms reset `vsta
 |===
 
 
-[horizontal]
-
-[[KLE-GR-outcome-inert,R13.2]]{eightnbsp}R13.2:: _Inert locker._ An instruction on an inert locker falls through (Rule <<KLE-GR-outcomes>>), except where <<KLE-insn-outcomes-inert>> states otherwise, and has the results that the table gives.
-
-[[KLE-GR-outcome-config-state,R13.3]]{eightnbsp}R13.3:: _Configuration State._ Besides the instructions of Rule <<KLE-GR-admitted-every-state>>, a Configuration State admits an export-opening `kl.mgmt`, which opens a nested export, and the management transfers and completing `kl.mgmt` of the operation under way (Rule <<KLE-GR-zkl-load-mv-allowed>>, <<KLE-locker-management>>).
-Any other instruction traps and leaves the _State_ unchanged:
-+
---
-* illegal-instruction exception: a management transfer of the other direction, or a completing `kl.mgmt` with an inconsistent `ml`._State_;
-* KLE privilege-violation exception: a usage instruction, a `kl.clone` from the locker into another one, or a `kl.rstr*` on it.
---
-
-[[KLE-GR-config-valid-state,R13.4]]{eightnbsp}R13.4:: _Valid State, configuration instruction._ A Valid State admits every configuration instruction except the management transfers and the completing `kl.mgmt`, which raise an illegal-instruction exception, since no management operation is under way (Rule <<KLE-GR-zkl-load-mv-allowed>>).
-A `kl.rstrl` or `kl.rstrv` that narrows _MachinePolicy_ to a value that the Machine forbids puts the locker in Error State _Invalid_ (<<KLE-instruction-restrict>>); other narrowing leaves the State unchanged, and later usage instructions follow Rule <<Zkl-ISA-machines.adoc#KLE-MGR-policy-gate>> with the narrowed policy.
-
-[[KLE-GR-outcome-valid-state,R13.5]]{eightnbsp}R13.5:: _Valid State, usage instruction._ The instruction checks these conditions in order; the first that applies decides the outcome:
-+
---
-. a substitution that requires a configured KLIOBUF (Rule <<KLE-GR-iobuf-configured>>), with an unconfigured one: illegal-instruction exception;
-. [[KLE-GR-usage-policy,R13.5]]a usage instruction (<<KLE-instruction-properties>>) that its _UsagePolicy_ denies (<<KLE-UsagePolicy>>): KLE privilege-violation exception;
-. a non-zero _ExpirationDate_ (<<KLE-Metadata-expiration-date>>): an unreadable secure clock raises a KLE clock-unavailable exception, leaving the _State_ unchanged, and a passed date transitions the locker that carries it to Error State _Expired_;
-. an instruction that the Machine, the State or _MachinePolicy_ does not admit, a wrong Form included: no operation, no exception, Error State _Invalid_ (Rule <<KLE-GR-valid-state-admission>>, <<Zkl-ISA-machines.adoc#KLE-MGR-policy-gate>>);
-. otherwise, before performing the operation, a `kl.exec` makes the checks of Rule <<KLE-GR-transfer-window-checks>> and then those of its Machine (Rules <<Zkl-ISA-machines.adoc#KLE-MGR-granularity>>, <<Zkl-ISA-machines.adoc#KLE-MGR-single-last-block>>), and a `kl.derive` makes those of Rule <<KLE-GR-derive-check-order>>; any other instruction performs its operation.
---
-
-[horizontal]
-[[KLE-GR-outcomes,R14]]R14:: _Fall-Through Outcome._ An instruction with a Fall-Through Outcome makes no check beyond those of Rule <<KLE-GR-management-check-order>>, and reads no operand other than its locker designators and those that these checks inspect.
-It accesses no memory and needs no configured KLIOBUF; a Form D `kl.exec` that falls through does not need `Zklio` either.
-
-[[KLE-outcomes]]
-.Outcomes of the checks: every instruction has exactly one
-[cols="<2,<3,<2,<3",options="header"]
-|===
-| Outcome | Locker and other KLE state | Output window^1^ | `klstart`^2^
-| Operation | As the instruction states | Written | 0
-| Exception | Unchanged, except as Rule <<KLE-exception-state-change>> states | Unchanged | Unchanged, except as Rule <<KLE-exception-state-change>> states
-| Fall-Through Outcome | Unchanged, except `klnamedlocker` as Rule <<KLE-GR-klnamedlocker-updates>> states | Zeros | 0
-| Error State | The instruction retires, keeping the prefix that it has committed; the locker enters the Error State, its Content cleared (Rule <<KLE-GR-clear-locker-content-error-state>>) | Zeros | 0
-| Empty window (Rule <<KLE-GR-transfer-window-checks>>, item 1) | Unchanged | Unchanged | 0
-4+| ^1^ The part of the output window that the instruction has not written; only `kl.exec` and `kl.mvout` have one.
-For `kl.exec`: elements [`vstart`, `vl`-1] of `Vd`, or bytes [`klstart`, `kliobuftop`-1] of the KLIOBUF; a Form D `kl.exec` that falls through, or that item 3 or 4 of Rule <<KLE-GR-outcome-valid-state>> transitions to an Error State, takes these bytes as its window whatever its native Form, with no length or granularity check.
-For `kl.mvout`: its destination GPRs; elements [`vstart`, `vl`-1] of its vector destination, the tail following the tail-agnostic policy; or bytes [0, `kliobuftop`-1] of the KLIOBUF.
-Elements below `vstart` are unchanged, and an unconfigured KLIOBUF is not accessed. +
-^2^ For an instruction that honors `klstart` (<<KLE-CSR-klstart>>), except `kl.mvin` and `kl.mvout`, which keep it; a precise halt sets it as Rule <<KLE-GR-precise-halt>> states.
-`kl.clearall` also writes 0 to it, and so does every `kl.mgmt` that passes items 1–6 of Rule <<KLE-GR-management-check-order>>, whatever its outcome (Rule <<KLE-exception-state-change>>); any other instruction leaves it unchanged.
-|===
-
-[horizontal]
-[[KLE-GR-clear-locker-content-error-state,R15]]R15:: A locker that enters an Error State clears its Content beyond the MDH and releases the internal resources that held it, any ADS included.
-_AuxDataLen_ and _ADSDropped_ are set to 0, as are a _Version_ of 3 (<<KLE-system-specific-import>>) and a _KeyType_ of 2, and every implementation-defined field or subfield (<<KLE-MachineUse>>).
-The instruction that causes the transition has the Error State outcome of <<KLE-outcomes>>.
-
-[[KLE-exception-state-change,R16]]R16:: A KLE fatal-error exception is accompanied by the reset that its fatal condition causes, if any (<<KLE-error-architecture>>).
-Any other exception leaves the KLE state unchanged, except for the following changes, which the instruction makes before or while it raises the exception, and which are kept and not rolled back when the exception is taken:
-+
---
-* the destructive step (<<KLE-destructive-config>>) of a provisioning- or import-opening `kl.mgmt` or of a `kl.clone`, which zeroizes the locker, resp. clears the destination as `kl.clear` would (<<KLE-instruction-clone>>), updates `klnamedlocker` (Rule <<KLE-GR-klnamedlocker-updates>>), and sets to Dirty every `*llockerstatus` field in effect for that locker and every `KLS` field in effect;
-* the zeroization of `SIV`, `IMPQUAL` and `SIV2` by an import-opening `kl.mgmt` (<<KLE-MVR-open>>);
-* on a KLE missing-CSK exception with `mtval` = 8 + L, with `Smklmultcsk` and `mklcfg` implemented, setting _CSKSel_ to L as a write of L to `mklcfg` with _CSKErase_ = 0 does (<<Zkl-ISA-priv.adoc#KLE-CSR-mklcfg>>); under the first CSK establishment way, this also abandons a partially written `mklcsk` group;
-* the effects of a restart of a checkpointable operation (Rule <<KLE-GR-progress-discard>>, event 1) that precedes a KLE RBG-unavailable exception: the zeroing of the progress field _P_, the destruction of the material, and the clearing of the flag of an ephemeral random value (Rule <<KLE-GR-long-running-progress>>);
-* the clearing of `klstart` by a `kl.mgmt` (<<KLE-outcomes>>, note 2); and
-* the completed prefix, and the `klstart` that records it, that a memory instruction commits when one of its component accesses raises a memory exception (Rules <<KLE-GR-memory-instructions>> and <<KLE-GR-resumability-options>>).
---
-+
-For a resumed instruction, "`unchanged`" refers to the state when it is issued again, not at the halt.
-The prefix that earlier attempts committed is part of that state and is not undone.
-
-[[KLE-ISA-rules-usage-control]]
-=== Rules Governing Valid States
-
-[horizontal]
-[[KLE-GR-transfer-window-checks,R18]]R18:: A Form A–C `kl.exec`, or a Form D `kl.exec` that substitutes for one (<<KLE-usage-input-output>>), checks its transfer window after the conditions of Rule <<KLE-GR-outcome-valid-state>>, in this order.
-[[KLE-GR-substitution-failures,R18]]For a substitution, the length is `kliobuftop`, whether the KLIOBUF is used as input or only as output.
-+
-. A `klstart` {ge} the length, a length of 0 included, makes the window _empty_: the instruction writes 0 to `klstart` and does not reach the Machine, which keeps its State.
-. Otherwise, a length invalid for the Machine transitions the locker to Error State _Invalid_.
-. Otherwise, a `klstart` that is not an interruption point (Rule <<KLE-GR-interruption-point>>) transitions the locker to Error State _Invalid_.
-
-[[KLE-GR-valid-state-admission,R19]]R19:: _Admission by the Machine._ In a Valid State, the Machine defines admitted usage instructions and Forms, the `#immed7` values of `kl.setst` included, and their semantics, subject to Rules R19.1–R19.3, <<KLE-GR-checkpointable-admission>>, <<KLE-GR-transition-triggers>> and <<Zkl-ISA-machines.adoc#KLE-MGR-policy-gate>>.
-Rule <<KLE-GR-outcome-valid-state>>, item 4, governs an instruction it does not admit.
-
-[horizontal]
-[[KLE-GR-form-mismatch,R19.1]]{eightnbsp}R19.1:: _Wrong Form._ A _wrong Form_ of a usage instruction is any Form other than: a native Form of the instruction expected in the locker's State (for `kl.setst`, as its immediate determines); a Form that <<KLE-instruction-setst>> admits in place of a native Form of `kl.setst`; or, with `Zklio`, the substitution of that native Form (Rule <<KLE-GR-substitution>>).
-
-[[KLE-GR-same-state,R19.2]]{eightnbsp}R19.2:: _Not admitted by default._ Unless the Machine allows it and defines what it does, a Valid State does not admit:
-+
---
-. a `kl.exec` in _Ready_;
-. a `kl.setst` naming the current State, except in _Ready_ (Rule <<KLE-GR-to-ready>>) and in a State that loads a field, where it restarts the load unless the Machine states otherwise (Rule <<Zkl-ISA-machines.adoc#KLE-MGR-load-long-field>>).
---
-
-[[KLE-GR-to-ready,R19.3]]{eightnbsp}R19.3:: _Always admitted._ A `kl.setst` naming _Ready_ and `kl.clearads` (<<KLE-instruction-clearads>>) are admitted in every Valid State, whatever the _MachinePolicy_ of the locker, subject to items 1–3 of Rule <<KLE-GR-outcome-valid-state>>.
-A wrong Form of either is not admitted (Rule <<KLE-GR-form-mismatch>>).
-In States _Success_ and _Failure_, they are the only usage instructions admitted.
-Unless the Machine defines another Form for it, a `kl.setst` naming _Ready_ is of Form A.
-
-[[KLE-State-management]]
-=== Rules Governing _State_ Transitions
-
-[horizontal]
-[[KLE-GR-transition-triggers,R23]]R23:: A transition that a Machine allows is triggered by an explicit `kl.setst` or under conditions that the Machine's specification states.
-The State reached need not be the one that a `kl.setst` names: besides Error State transitions, an operation may determine the next State.
-[[KLE-GR-success-failure-cannot-be-set-directly,R23]]Only a Machine enters _Success_ or _Failure_, as the outcome of an operation that it performs, such as a verification within a `kl.setst` that names another State (Rule <<Zkl-ISA-machines.adoc#KLE-MGR-machine-transitions>>): no State admits a `kl.setst` that names either (`#immed7` 54 or 55).
-Transitions to and between Configuration States use `kl.mgmt`, `kl.rename` or `kl.swap`.
-
-[[KLE-named-locker-rules]]
-=== Rules Governing the Named Locker
-
-[horizontal]
-[[KLE-GR-klnamedlocker-updates,R21]]R21:: Besides writes by software, through the CSR or `kl.setnl` and `kl.setnli` (<<KLE-instruction-getter-setter>>), only the instructions of <<KLE-klnamedlocker-updates-table>> affect `klnamedlocker`.
-
-[[KLE-klnamedlocker-updates-table]]
-.Instructions that update `klnamedlocker`
-[width="100%",cols="<75%,<25%",options="header"]
-|===
-| Instruction | `klnamedlocker` becomes
-| A `kl.mgmt` that names a locker and raises no exception, whether it opens, completes or falls through on an inert locker (an _Unconfigured_ or Error-State one) | The number of that locker
-| A `kl.mgmt` that reaches the destructive step of a provisioning or import opening, even if it then raises an exception (Rule <<KLE-exception-state-change>>) | The number of that locker
-| Any other `kl.mgmt` that raises an exception | Unchanged
-| A `kl.mgmt` issued with `KLNL` while `klnamedlocker` is 32, which falls through (Rule <<KLE-GR-outcome-inert>>) | 32, unchanged
-| A destructive configuration instruction other than `kl.mgmt` and `kl.swap` that clears or overwrites the named locker as its destination, by number or as `KLNL` and whatever its _State_, even if it then raises an exception; `kl.clearall` | 32
-| A `kl.rename` on two lockers whose source is the named locker, or a `kl.swap` on two lockers one of which is the named locker, whatever their States, an _Unconfigured_ one included (<<KLE-instruction-clone>>) | The number of the other locker
-|===
-
-
-[[KLE-configuration-state-rules]]
-=== Rules Governing Configuration States
-
-[horizontal]
-[[KLE-GR-zkl-load-mv-allowed,R24]]R24:: The management transfers into the locker, `kl.load` and `kl.mvin`, are admitted in States `kl_cfg_provisioning`, `kl_cfg_importing` and `kl_cfg_ppi_importing`.
-The management transfers out of the locker, `kl.store` and `kl.mvout`, are admitted in States `kl_cfg_exporting` and `kl_cfg_ppi_exporting`.
-They require a `klstart` that is a multiple of 16 and, for a KLIOBUF variant of `kl.mvin` or `kl.mvout`, a configured KLIOBUF; otherwise they raise an illegal-instruction exception (<<KLE-fourth-group-ILL-grounds>>).
-<<KLE-CC-management>> describes the images that these instructions transfer.
-
-[[KLE-GR-completion-state,R25]]R25:: The completing `kl.mgmt` (<<KLE-locker-management>>), issued with the saved `ml` as an argument, leaves the locker:
-+
---
-* after a provisioning, or after the base import of a system-specific format, whose `ml`._State_ is 0 (Rule <<KLE-GR-sysfmt-completion>>), in State _Ready_, with _MachineUse_ zero, and _StateExtension_ zero except for the flags that the system-specific import sets;
-* after any other import, or after an export, in the _State_ supplied in `ml`, which is a Configuration State after a nested operation: for an import, the _State_ that the locker had when it was exported, restored with the _StateExtension_ the locker had then, carried in the SCC; for an export, the _State_ that the locker had when the export was opened; or
-* in an Error State, or in _Failure_, if a check made at completion fails: _Authentication Failed_ for the `SIV` check, and otherwise the outcome that the failing check prescribes.
---
-
 [[KLE-inert-locker-rules]]
-=== Rules Governing Inert Lockers
+==== Inert Lockers
 
-Rule <<KLE-GR-outcome-inert>> states what instructions do on an inert locker (<<KLE-def-inert>>), and <<KLE-insn-outcomes-inert>> gives their results.
-An instruction that the table does not list falls through with the outcome of <<KLE-outcomes>>.
+[horizontal]
+[[KLE-GR-outcome-inert,R13.2]]{eightnbsp}R13.2:: _Inert lockers are no-ops._ An instruction on an inert locker (<<KLE-def-inert>>) has the results that <<KLE-insn-outcomes-inert>> gives; one that the table does not list falls through (Rule <<KLE-GR-outcomes>>), with the outcome of <<KLE-outcomes>>.
 
 [[KLE-insn-outcomes-inert]]
 .Results of instructions on an inert locker
@@ -2503,88 +2407,88 @@ An instruction that the table does not list falls through with the outcome of <<
 
 [horizontal]
 [[KLE-GR-error-state-can-be-reconfigured,R26]]R26:: A `kl.setste` (<<KLE-instruction-setste>>), a configuration instruction, transitions a locker in any State, _Unconfigured_ included, to the Error State that it names.
-It does so after the locker-state-independent checks of Rule <<KLE-GR-management-check-order>>,.
+It does so after the locker-state-independent checks of Rule <<KLE-GR-management-check-order>>.
 <<KLE-error-state-transfer>> states how a locker in an Error State is exported and imported.
 
 [NOTE]
 ====
-Invariant I4 closes a _check-then-use race_: if a handler clears a locker being provisioned or imported after software checks its _State_, the clear sets `klnamedlocker` to 32 (<<KLE-CC-management>>), and the instructions that follow fall through.
+Rule <<KLE-GR-outcome-inert>> closes a _check-then-use race_: if a handler clears a locker being provisioned or imported after software checks its _State_, the clear sets `klnamedlocker` to 32 (<<KLE-CC-management>>), and the instructions that follow fall through.
 Only the check after the last instruction is required.
 ====
 
 // An export cannot restart, since the clear destroys its CC.
 
-[[KLE-derivation-rules]]
-=== Derivation Rules
-
-The Rules of this section apply to `kl.derive`.
+[[KLE-configuration-state-rules]]
+==== Configuration States
 
 [horizontal]
-[[KLE-GR-derive-check-order,R27]]R27:: _Check order._ Each condition of Rule <<KLE-GR-outcome-valid-state>>, starting with the State class (Rule <<KLE-GR-state-dependent-checks>>), is checked first on the source of a `kl.derive` and then on its destination, before the next condition.
-A condition that applies to both lockers takes effect on both; one that applies to the source only leaves the destination unchanged.
-Item 4 of Rule <<KLE-GR-outcome-valid-state>> applies only to a _MachinePolicy_ that does not admit `kl.derive` and to States _Success_ and _Failure_ (Rule <<KLE-GR-to-ready>>); items 2 and 3 of Rule <<KLE-GR-checks>> check whether any other State is an endpoint.
-The checks of Rule <<KLE-GR-checks>>, in the order that it states, and then those of Rule <<KLE-GR-narrowing>> follow.
-
-[[KLE-GR-derive-rule-both-fixed-size,R28]]R28:: _Transfer size and progress._
-A destination field of `dest_length` bytes receives `eff_length` = min(`length`, `dest_length`) bytes and is zero-filled beyond them; any other destination receives `eff_length` = `length` bytes.
-Each endpoint advances as the `kl.exec` instructions that produce or consume the bytes would, except a field source.
-A field source is read from its first byte: byte `i` of the transfer is byte `i` of the field, and zero in the unused part of a final partial output unit.
-A field is the source of at most one `kl.derive`: with the first committed unit, its locker leaves the State in which the field is a source, as its Machine states, so that a later `kl.derive` finds no source endpoint: it fails Rule <<KLE-GR-checks>> item 2 or, if that State is _Success_, item 4 of Rule <<KLE-GR-outcome-valid-state>>.
+[[KLE-GR-outcome-config-state,R13.3]]{eightnbsp}R13.3:: _Configuration State._ Besides the instructions of Rule <<KLE-GR-admitted-every-state>>, a Configuration State admits an export-opening `kl.mgmt`, which opens a nested export, and the management transfers and completing `kl.mgmt` of the operation under way (Rule <<KLE-GR-zkl-load-mv-allowed>>, <<KLE-locker-management>>).
+Any other instruction traps and leaves the _State_ unchanged:
 +
-Every check that can raise an exception precedes the first unit.
-If a field fails a check when its transfer completes (Rule <<Zkl-ISA-machines.adoc#KLE-MGR-check-on-write>>), its locker takes the outcome that its Machine specifies, or else _Invalid_, and the instruction retires.
-The source keeps the effects of the units already transferred.
+--
+* illegal-instruction exception: a management transfer of the other direction, or a completing `kl.mgmt` with an inconsistent `ml`._State_;
+* KLE privilege-violation exception: a usage instruction, a `kl.clone` from the locker into another one, or a `kl.rstr*` on it.
+--
 
-[[KLE-GR-checks,R29]]R29:: After the checks of Rule <<KLE-GR-outcome-valid-state>>, the following checks are made in order.
-The first check that fails transitions the locker, or lockers, that it names to Error State _Invalid_ (Rule <<KLE-GR-clear-locker-content-error-state>>) and ends the checks; nothing more is transferred:
+[[KLE-GR-zkl-load-mv-allowed,R24]]R24:: The management transfers into the locker, `kl.load` and `kl.mvin`, are admitted in States `kl_cfg_provisioning`, `kl_cfg_importing` and `kl_cfg_ppi_importing`.
+The management transfers out of the locker, `kl.store` and `kl.mvout`, are admitted in States `kl_cfg_exporting` and `kl_cfg_ppi_exporting`.
+They require a `klstart` that is a multiple of 16 and, for a KLIOBUF variant of `kl.mvin` or `kl.mvout`, a configured KLIOBUF; otherwise they raise an illegal-instruction exception (<<KLE-fourth-group-ILL-grounds>>).
+<<KLE-CC-management>> describes the images that these instructions transfer.
 
-. `klstart` must be 0; otherwise the destination transitions.
-. The source must be a source endpoint; otherwise the source transitions.
-. The destination must be a destination endpoint, which a public field (Rule <<KLE-GR-scc-clear-blocks>>) never is; otherwise the destination transitions.
-. The pair must be admitted; otherwise both transition.
-. The effective length (Rule <<KLE-GR-derive-rule-both-fixed-size>>) must meet the length constraints of the destination, a final partial input unit included, and the `eff_length` bytes must fit its remaining capacity; otherwise the destination transitions.
-. A destination that receives a whole value must meet the length conditions of <<Zkl-ISA-machines.adoc#KLE-derive-whole-value-length>>; otherwise the destination transitions.
-. The source must be able to supply the `eff_length` bytes, a final partial output unit included (Rule <<KLE-GR-derive-rule-both-fixed-size>>), and `eff_length` must be at least 16 for a sealed source (Rule <<KLE-GR-sealed>>); otherwise the source transitions.
+[[KLE-GR-completion-state,R25]]R25:: The completing `kl.mgmt` (<<KLE-locker-management>>), issued with the saved `ml` as an argument, leaves the locker:
 +
-Apart from that failure outcome, these checks change nothing.
-The checks on the transferred values are made per unit (Rule <<KLE-GR-derive-rule-both-fixed-size>>).
+--
+* after a provisioning, or after the base import of a system-specific format, whose `ml`._State_ is 0 (Rule <<KLE-GR-sysfmt-completion>>), in State _Ready_, with _MachineUse_ zero, and _StateExtension_ zero except for the flags that the system-specific import sets;
+* after any other import, or after an export, in the _State_ supplied in `ml`, which is a Configuration State after a nested operation: for an import, the _State_ that the locker had when it was exported, restored with the _StateExtension_ the locker had then, carried in the SCC; for an export, the _State_ that the locker had when the export was opened; or
+* in an Error State, or in _Failure_, if a check made at completion fails: _Authentication Failed_ for the `SIV` check, and otherwise the outcome that the failing check prescribes.
+--
 
-[[KLE-GR-narrowing,R30]]R30:: Before a nonempty _restricted transfer_ that Rule <<KLE-GR-checks>> admits begins, the destination transitions to Error State _Privilege Violation_, and nothing is transferred, if its _SCProtection_ does not include that of the source (<<KLE-SC-ordering>>), if its _Transparent_ bit is 1 and that of the source is 0 (<<KLE-Transparent-bit>>), or if the narrowing of its MDH by that of the source (<<KLE-Metadata-narrowing>>) fails.
-Otherwise the narrowed policies govern the transfer, but are written only with its first committed unit (Rule <<KLE-GR-derive-rule-both-fixed-size>>).
-
-[[KLE-GR-derive-pairs,R31]]R31:: _Admitted pairs._ A `kl.derive` makes either a _restricted transfer_, which narrows the destination by the source (Rule <<KLE-GR-narrowing>>), or an [[KLE-GR-unrestricted-no-narrowing,R31]]_unrestricted transfer_, which applies no policy narrowing.
-Rules R31.1–R31.3 state the admitted pairs, which <<KLE-derive-pairs-table>> summarizes; no other pair is admitted.
+[[KLE-ISA-rules-usage-control]]
+==== Valid States
 
 [horizontal]
-[[KLE-GR-shared-secret,R31.1]]{eightnbsp}R31.1:: _Shared secret._ A shared secret of a key-agreement or key-encapsulation Machine moves into a key field of a symmetric Machine that <<Zkl-ISA-machines.adoc#KLE-derive-endpoints>> lists as a destination for it, or into the `kl.exec` input of a hash function, MAC or XOF that <<Zkl-ISA-machines.adoc#KLE-derive-endpoints>> lists for it.
-If its Machine explicitly allows its export through `kl.exec`, it moves as an unrestricted transfer of its field.
-Otherwise, like the ML-KEM `sharedkey`, it moves only as a _restricted transfer_ and only to these destinations: no other message input receives it, not even one that a Machine defines.
-A shared secret of a sealed variant is also a sealed source (Rule <<KLE-GR-sealed>>).
+[[KLE-GR-config-valid-state,R13.4]]{eightnbsp}R13.4:: _Valid State, configuration instruction._ A Valid State admits every configuration instruction except the management transfers and the completing `kl.mgmt`, which raise an illegal-instruction exception, since no management operation is under way (Rule <<KLE-GR-zkl-load-mv-allowed>>).
+A `kl.rstrl` or `kl.rstrv` that narrows _MachinePolicy_ to a value that the Machine forbids puts the locker in Error State _Invalid_ (<<KLE-instruction-restrict>>); other narrowing leaves the State unchanged, and later usage instructions follow Rule <<Zkl-ISA-machines.adoc#KLE-MGR-policy-gate>> with the narrowed policy.
 
-[[KLE-GR-exec-implies-unrestricted,R31.2]]{eightnbsp}R31.2:: _`kl.exec` output._ The `kl.exec` output of a Machine that <<Zkl-ISA-machines.adoc#KLE-derive-endpoints>> lists as a source can be moved, as an _unrestricted transfer_, into a key field of a symmetric Machine that <<Zkl-ISA-machines.adoc#KLE-derive-endpoints>> lists as a destination.
-The output of a sealed locker is instead a sealed source (Rule <<KLE-GR-sealed>>).
-No other `kl.exec` output is a source.
+[[KLE-GR-outcome-valid-state,R13.5]]{eightnbsp}R13.5:: _Valid State, usage instruction._ The instruction checks these conditions in order; the first that applies decides the outcome:
++
+--
+. a substitution that requires a configured KLIOBUF (Rule <<KLE-GR-iobuf-configured>>), with an unconfigured one: illegal-instruction exception;
+. [[KLE-GR-usage-policy,R13.5]]a usage instruction (<<KLE-instruction-properties>>) that its _UsagePolicy_ denies (<<KLE-UsagePolicy>>): KLE privilege-violation exception;
+. a non-zero _ExpirationDate_ (<<KLE-Metadata-expiration-date>>): an unreadable secure clock raises a KLE clock-unavailable exception, leaving the _State_ unchanged, and a passed date transitions the locker that carries it to Error State _Expired_;
+. an instruction that the Machine, the State or _MachinePolicy_ does not admit, a wrong Form included: no operation, no exception, Error State _Invalid_ (Rule <<KLE-GR-valid-state-admission>>, <<Zkl-ISA-machines.adoc#KLE-MGR-policy-gate>>);
+. otherwise, before performing the operation, a `kl.exec` makes the checks of Rule <<KLE-GR-transfer-window-checks>> and then those of its Machine (Rules <<Zkl-ISA-machines.adoc#KLE-MGR-granularity>>, <<Zkl-ISA-machines.adoc#KLE-MGR-single-last-block>>), and a `kl.derive` makes those of Rule <<KLE-GR-derive-check-order>>; any other instruction performs its operation.
+--
 
-[[KLE-GR-sealed,R31.3]]{eightnbsp}R31.3:: _Sealed source._ A _sealed source_ is the shared secret of the _sealed variant_ of an Elliptic Curve or ML-KEM Machine (<<Zkl-ISA-machines.adoc#KLE-ECC>>, <<Zkl-ISA-machines.adoc#KLE-PQC-ML-KEM>>), or the output in _Hash_Output_ of a _sealed_ locker.
-A sealed locker is a hash function, MAC or XOF locker whose message input or key a sealed source has entered; it therefore emits no output through `kl.exec` and verifies no tag (<<Zkl-ISA-machines.adoc#KLE-hash-functions-MACs-XOFs>>, <<Zkl-ISA-machines.adoc#KLE-HMAC>>).
-A transfer from a sealed source is a restricted transfer (Rule <<KLE-GR-narrowing>>) of at least 16 bytes (Rule <<KLE-GR-checks>> item 7).
-Its admitted pairs are those that Rule <<KLE-GR-shared-secret>> admits for a shared secret, resp. Rule <<KLE-GR-exec-implies-unrestricted>> for the output of a locker that is not sealed, except those whose destination is the key of keystream generation, OFB or CMAC, or `K1 {vvert} K2` of nonce masking (<<Zkl-ISA-machines.adoc#KLE-derive-endpoints>>).
-A message input or an HMAC `K0` that receives it makes its locker sealed, so that every source that holds sealed material is itself sealed.
+[[KLE-GR-transfer-window-checks,R18]]R18:: A Form A–C `kl.exec`, or a Form D `kl.exec` that substitutes for one (<<KLE-usage-input-output>>), checks its transfer window after the conditions of Rule <<KLE-GR-outcome-valid-state>>, in this order.
+[[KLE-GR-substitution-failures,R18]]For a substitution, the length is `kliobuftop`, whether the KLIOBUF is used as input or only as output.
++
+. A `klstart` {ge} the length, a length of 0 included, makes the window _empty_: the instruction writes 0 to `klstart` and does not reach the Machine, which keeps its State.
+. Otherwise, a length invalid for the Machine transitions the locker to Error State _Invalid_.
+. Otherwise, a `klstart` that is not an interruption point (Rule <<KLE-GR-interruption-point>>) transitions the locker to Error State _Invalid_.
 
-[[KLE-derive-pairs-table]]
-.Admitted pairs of `kl.derive`, summarizing Rules <<KLE-GR-shared-secret>>–<<KLE-GR-sealed>> (informative)
-[cols="<4,<2,<4",options="header"]
-|===
-| Source | Transfer | Destinations, as <<Zkl-ISA-machines.adoc#KLE-derive-endpoints>> lists them
-| A shared secret whose export through `kl.exec` its Machine allows | Unrestricted .2+| A key field of a symmetric Machine, or the `kl.exec` input of a hash function, MAC or XOF
-| Any other shared secret, such as the ML-KEM `sharedkey` | Restricted
-| The `kl.exec` output of a source Machine | Unrestricted | A key field of a symmetric Machine
-| A sealed source: the shared secret of a sealed variant, or the _Hash_Output_ of a sealed locker | Restricted, of at least 16 bytes | Those of the same source unsealed, except the key of keystream generation, OFB or CMAC, and `K1 {vvert} K2` of nonce masking
-|===
+[[KLE-GR-valid-state-admission,R19]]R19:: _The Machine governs only Valid States, within architectural bounds._ In a Valid State, the Machine defines admitted usage instructions and Forms, the `#immed7` values of `kl.setst` included, and their semantics, subject to Rules R19.1–R19.3, <<KLE-GR-progress-discard>>, <<KLE-GR-transition-triggers>> and <<Zkl-ISA-machines.adoc#KLE-MGR-policy-gate>>.
+Rule <<KLE-GR-outcome-valid-state>>, item 4, governs an instruction it does not admit.
 
-//
+[horizontal]
+[[KLE-GR-form-mismatch,R19.1]]{eightnbsp}R19.1:: _Wrong Form._ A _wrong Form_ of a usage instruction is any Form other than: a native Form of the instruction expected in the locker's State (for `kl.setst`, as its immediate determines); a Form that <<KLE-instruction-setst>> admits in place of a native Form of `kl.setst`; or, with `Zklio`, the substitution of that native Form (Rule <<KLE-GR-substitution>>).
 
-// ////////////////////////////////////////////////////////////////////
+[[KLE-GR-same-state,R19.2]]{eightnbsp}R19.2:: _Not admitted by default._ Unless the Machine allows it and defines what it does, a Valid State does not admit:
++
+--
+. a `kl.exec` in _Ready_;
+. a `kl.setst` naming the current State, except in _Ready_ (Rule <<KLE-GR-to-ready>>) and in a State that loads a field, where it restarts the load unless the Machine states otherwise (Rule <<Zkl-ISA-machines.adoc#KLE-MGR-load-long-field>>).
+--
+
+[[KLE-GR-to-ready,R19.3]]{eightnbsp}R19.3:: _Always admitted._ A `kl.setst` naming _Ready_ and `kl.clearads` (<<KLE-instruction-clearads>>) are admitted in every Valid State, whatever the _MachinePolicy_ of the locker, subject to items 1–3 of Rule <<KLE-GR-outcome-valid-state>>.
+A wrong Form of either is not admitted (Rule <<KLE-GR-form-mismatch>>).
+In States _Success_ and _Failure_, they are the only usage instructions admitted.
+Unless the Machine defines another Form for it, a `kl.setst` naming _Ready_ is of Form A.
+
+[[KLE-GR-transition-triggers,R23]]R23:: _Transitions._ A transition that a Machine allows is triggered by an explicit `kl.setst` or under conditions that the Machine's specification states.
+The State reached need not be the one that a `kl.setst` names: besides Error State transitions, an operation may determine the next State.
+[[KLE-GR-success-failure-cannot-be-set-directly,R23]]Only a Machine enters _Success_ or _Failure_, as the outcome of an operation that it performs, such as a verification within a `kl.setst` that names another State (Rule <<Zkl-ISA-machines.adoc#KLE-MGR-machine-transitions>>): no State admits a `kl.setst` that names either (`#immed7` 54 or 55).
+Transitions to and between Configuration States use `kl.mgmt`, `kl.rename` or `kl.swap`.
 
 [[KLE-resumability]]
 === Interruptible, Checkpointable and Uninterruptible Instructions
@@ -2606,7 +2510,7 @@ A halted instruction is later _resumed_ from the progress recorded (Rule <<KLE-G
 An operation is _restarted_, with its progress discarded, only by an event of Rule <<KLE-GR-progress-discard>>, never as a way to halt.
 --
 
-[[KLE-GR-precise-halt,R33]]R33:: _Precise halt._ On a precise halt of an interruptible instruction (Rule <<KLE-GR-interruptibility-classes>>), the completed prefix is committed at both endpoints of the transfer.
+[[KLE-GR-precise-halt,R33]]R33:: _Progress is prefix-complete_ (<<KLE-ISA-Principle-prefix-complete>>). On a precise halt of an interruptible instruction (Rule <<KLE-GR-interruptibility-classes>>), the completed prefix is committed at both endpoints of the transfer.
 `klstart` records the byte count of the prefix or, for `kl.mvin` and `kl.mvout`, the image offset that <<KLE-instruction-mv>> specifies.
 A halted instruction of any class does not retire, and `xepc` holds its address.
 The failing and subsequent units have no effect, except as Rule <<KLE-GR-prefix-complete>> permits for a memory instruction.
@@ -2652,7 +2556,7 @@ Each class (Rule <<KLE-GR-interruptibility-classes>>) uses these options only:
 |===
 --
 
-[[KLE-GR-conflicting-access-rule,R35]]R35:: Under every option of Rule <<KLE-GR-resumability-options>>, before the issuing hart performs a _conflicting access_, the in-flight operation must have completed, or have halted precisely: with `klstart` set as Rule <<KLE-GR-prefix-complete>> requires, with its progress recorded (Rule <<KLE-GR-long-running-progress>>), or with its partial work discarded, as the option in use states.
+[[KLE-GR-conflicting-access-rule,R35]]R35:: _Asynchrony is invisible to program order._ Under every option of Rule <<KLE-GR-resumability-options>>, before the issuing hart performs a _conflicting access_, the in-flight operation must have completed, or have halted precisely: with `klstart` set as Rule <<KLE-GR-prefix-complete>> requires, with its progress recorded (Rule <<KLE-GR-long-running-progress>>), or with its partial work discarded, as the option in use states.
 A conflicting access is:
 +
 --
@@ -2672,11 +2576,11 @@ Scalar operands in GPRs, `vl` and `vtype` are captured at issue, so accessing th
 //
 
 NOTE: Rules <<KLE-GR-resumability-options>> and <<KLE-GR-conflicting-access-rule>> preserve same-hart program order during asynchronous execution (<<KLE-Memory-Model>>).
-The next section gives the Rules of a <<KLE-GR-long-running-no-data>>.
+The next subsection gives the Rules of a <<KLE-GR-long-running-no-data>>.
 
 //
 
-=== Checkpointable Operations
+==== Checkpointable Operations
 
 [[KLE-GR-long-running-no-data,Checkpointable Operation]]Definition: _Checkpointable operation_.::
 The operation of a `kl.exec` without a transfer window, or of a `kl.setst`, that accesses only its locker and the values of the operands captured at issue, and for which its Machine names a progress field _P_ (Rule <<KLE-GR-long-running-progress>>), such as a scalar multiplication, a key generation or a signature.
@@ -2705,7 +2609,7 @@ A Machine may nevertheless write such a random value, an _ephemeral random value
 A restart discards it (Rule <<KLE-GR-progress-discard>>).
 --
 
-[[KLE-GR-progress-discard,R38]]R38:: [[KLE-GR-checkpointable-admission,R38]]A State whose `kl.exec` is checkpointable admits only that `kl.exec` in its Form, the `kl.setst` instructions that its Machine allows in the State, one naming _Ready_ included, `kl.clearads` (Rule <<KLE-GR-to-ready>>) and configuration instructions.
+[[KLE-GR-progress-discard,R38]]R38:: A State whose `kl.exec` is checkpointable admits only that `kl.exec` in its Form, the `kl.setst` instructions that its Machine allows in the State, one naming _Ready_ included, `kl.clearads` (Rule <<KLE-GR-to-ready>>) and configuration instructions.
 While the progress field _P_ of a halted checkpointable `kl.setst` is non-zero, its State admits only that `kl.setst`, a `kl.setst` naming _Ready_, `kl.clearads` and configuration instructions.
 If the progress field _P_ of a checkpointable operation (Rule <<KLE-GR-long-running-progress>>) is non-zero, its instruction resumes the operation.
 An interrupt, and an export or an import that retains the ADS, leave _P_, the material and the ADS unchanged.
@@ -2772,15 +2676,13 @@ While the KLE unit is active (<<KLE-unit-activation>>):
 
 * _Permanent failure._ If the entropy source fails permanently (for `Zkr`, the DEAD state), an operation needing random bits is not performed, and its locker enters _Invalid_ (Rule <<KLE-GR-clear-locker-content-error-state>>).
 * _Temporary unavailability._ If the bits are only temporarily unavailable, as after a health-test failure from which the source can recover, the instruction waits.
-Once the bits have been unavailable for a documented, implementation-defined bound, it raises a KLE RBG-unavailable exception (Rule <<KLE-exception-state-change>>).
+Once the bits have been unavailable for a documented, implementation-defined bound, it raises a KLE RBG-unavailable exception (Rule <<KLE-exception-state-change>>), which leaves `Vd`, the KLIOBUF and memory unchanged: an instruction that draws random bits has no output window (Rule <<Zkl-ISA-machines.adoc#KLE-MGR-atomic-randomness>>).
 The bound runs from when the bits became unavailable, not from the start of each attempt, so a re-executed instruction waits only for what remains of it.
 * _Interrupted wait._ An interrupt ends the wait: the instruction then has no architecturally visible effect, other than the changes that Rule <<KLE-exception-state-change>> lists for a KLE RBG-unavailable exception, and is re-executed after the interrupt.
 Ending the wait is not a halt of Rule <<KLE-GR-resumability-options>>: it is available to every instruction that draws random bits, and it records no progress, so that the progress field _P_ of a checkpointable operation stays zero (Rule <<Zkl-ISA-machines.adoc#KLE-MGR-atomic-randomness>>).
 
 [[KLE-GR-memory-no-random-no-clock,R44]]
 ==== Instructions That Draw No Random Bits (R44)
-
-An instruction that draws random bits has no output window: it writes nothing to `Vd`, the KLIOBUF or memory (Rule <<Zkl-ISA-machines.adoc#KLE-MGR-atomic-randomness>>), so a KLE RBG-unavailable exception leaves them unchanged.
 
 These instructions draw no random bits:
 
@@ -2792,56 +2694,37 @@ These instructions draw no random bits:
 // ////////////////////////////////////////////////////////////////////
 
 [[KLE-error-architecture]]
-== Error Handling Architecture
+== Exceptions and Error States
 
-An error condition has one of three outcomes:
-it raises an exception; it is recorded in the locker as an Error State, which travels with the CC and stays readable until the locker is reconfigured; or, on an inert locker, it lets instructions have only the outcome that <<KLE-insn-outcomes-inert>> describes: most fall through and raise no exception.
-This section describes when exceptions are raised and when Error States are set.
+An error raises an exception, or sets an Error State, which travels with the CC and stays readable until the locker is reconfigured.
+On an inert locker, instructions have only the outcomes of <<KLE-insn-outcomes-inert>>: most fall through and raise no exception.
 
 // This section lists the error conditions by outcome, as a checklist for implementers and a reference for handler writers; the referenced sections specify them, and Rules <<KLE-GR-management-check-order>> and <<KLE-GR-outcome-valid-state>> give the order in which they are checked.
 
 [[KLE-exceptions-grounds]]
-=== Exceptions
+=== Check Order and Exceptions
 
-The grounds of each KLE exception follow, with the memory exceptions listed last.
-Rules <<KLE-GR-management-check-order>> and <<KLE-GR-state-dependent-checks>>, followed by each instruction's stated steps, give their check order (<<Zkl-ISA-priv.adoc#KLE-exception-codes>>).
-An access to an unimplemented locker raises an illegal-instruction exception at item 5 of Rule <<KLE-GR-management-check-order>> and cannot be emulated (<<KLE-implemented-lockers>>).
+[horizontal]
+[[KLE-GR-management-check-order,R12]]R12:: _Checks are staged._ At instruction issue, the _locker-state-independent checks_ of <<KLE-check-order-table>> come first, in its order, then those of the locker's State class (Rule <<KLE-GR-state-dependent-checks>>), of its Machine and of its data operands; the first check that fails decides the instruction's outcome.
+Only the condition of item 8 depends on the locker, through its MDH.
 
-[[KLE-first-group-ILL-grounds,First Group of Illegal-Instruction Exception Grounds]]First Group of Illegal-Instruction Exception Grounds::
-+
---
-These grounds depend only on the current privilege and virtualization mode, and on the `KLS` and `*stateen0` fields in effect; they do not depend on any locker; they raise an illegal-instruction exception, except as items 2 and 3 state:
+Rules <<KLE-GR-management-check-order>> and <<KLE-GR-state-dependent-checks>>, followed by each instruction's stated steps, give the check order of the KLE exceptions, whose priority <<Zkl-ISA-priv.adoc#KLE-exception-codes>> gives.
+
+[[KLE-check-order-table]]
+.Locker-state-independent checks of Rule <<KLE-GR-management-check-order>>
+[cols="^1,<9,<3",options="header"]
+|===
+| Item | Check | Exception
+| 1
+a| [[KLE-first-group-ILL-grounds,First Group of Illegal-Instruction Exception Grounds]]_First group of illegal-instruction exception grounds._ These depend only on the current privilege and virtualization mode, and on the `KLS` and `*stateen0` fields in effect, not on any locker:
 
 . An access denied by `KLS` = Off or by a `*stateen0` gate.
 . An `hstateen0` denial while V=1 that `mstateen0` does not also deny, or a guest access for which <<Zkl-ISA-priv.adoc#KLE-privileged-CSRs>> prescribes one, raises a virtual-instruction exception instead.
 . An access to a KLE CSR unavailable in the current mode (<<KLE-CSRs-unpriv>>, <<Zkl-ISA-priv.adoc#KLE-privileged-CSRs>>); in VS-mode or VU-mode, where the Privileged Specification prescribes it, a virtual-instruction exception instead.
---
-
-KLE fatal-error::
-+
---
-A fatal condition has one of two scopes.
-A corruption of the KLE state of one hart, that is, of its KLF (<<KLE-KLF>>), of its KLIOBUF, of its authentication registers, of its KLE CSRs or of a CSK that it holds under the first or second way (<<KLE-CSK-requirements>>), is fatal for that hart: it causes a hart KLE state reset of that hart (<<KLE-reset-and-m-mode-only>>).
-A corruption of state internal to the KLE unit is fatal for every hart that the KLE unit serves: it causes a KLE unit reset, and with it a hart KLE state reset of each of these harts.
-A KLE unit that does not become active (<<KLE-unit-activation>>) is also fatal for every hart that it serves; this condition persists and causes no further reset.
-Implementations may define other fatal conditions and state their scope, which determines the reset as above.
-What follows applies to each hart for which a condition is fatal.
-Detection and the resulting reset may be synchronous or asynchronous.
-The KLE unit records the condition; a hart reset clears the record of a condition that does not persist.
-The first KLE instruction or KLE CSR access issued after detection, or in flight and not retired at detection, performs no further operation and raises the exception (in the order of Rule <<KLE-GR-management-check-order>>), with `xepc` holding its address.
-An instruction that completes in the background (Rule <<KLE-GR-resumability-options>>, option 1) has retired.
-A prefix that an in-flight instruction has already committed stays committed (Rule <<KLE-GR-precise-halt>>).
-The reset takes effect no earlier than the detection and no later than when that instruction or access raises the exception.
-If an instruction is completing in the background at detection (Rule <<KLE-GR-resumability-options>>, option 1), the reset takes effect at detection.
-If it takes effect earlier, the KLE unit retains only the internal state needed to raise this exception, and clears that state when it raises the exception.
-Meanwhile, no instruction accesses the KLF.
-A persisting fatal condition is not cleared: every later KLE instruction and KLE CSR access raises the exception again.
---
-
-[[KLE-second-group-ILL-grounds,Second Group of Illegal-Instruction Exception Grounds]]Second Group of Illegal-Instruction Exception Grounds::
-+
---
-These grounds depend only on the instruction encoding, the GPR numbers, `vtype`, `vl`, `vstart`, `mstatus.VS`, `vsstatus.VS` and `kliobuftop`; they raise an illegal-instruction exception:
+| Illegal-instruction, or virtual-instruction where the group states it
+| 2 | A pending fatal condition, after the wait of <<KLE-unit-activation>> if the KLE unit is not yet active | KLE fatal-error
+| 3
+a| [[KLE-second-group-ILL-grounds,Second Group of Illegal-Instruction Exception Grounds]]_Second group of illegal-instruction exception grounds._ These depend only on the instruction encoding, the GPR numbers, `vtype`, `vl`, `vstart`, `mstatus.VS`, `vsstatus.VS` and `kliobuftop`:
 
 . A reserved encoding, including `KLNL` where Rule <<KLE-GR-klnamedlocker-override>> does not admit it, or a vector operand while `vtype.vill` is set (<<KLE-KLV>>).
 . A reserved value of `r` or `R`, or a non-zero locker register field that they replace (Rule <<KLE-GR-klnamedlocker-override>>), or, in a `kl.derive` with `R` = `00`, equal locker indices (<<KLE-instruction-derive>>).
@@ -2849,19 +2732,13 @@ These grounds depend only on the instruction encoding, the GPR numbers, `vtype`,
 . A vector operand, other than the MDH operand of `kl.mgmt`, that Rule <<KLE-GR-vector-MDH-operand>>, or the definition of `kl.exec` (<<KLE-instruction-exec>>) or of `kl.mvin` and `kl.mvout` (<<KLE-instruction-mv>>), excludes; or a KLIOBUF variant of `kl.mvin` or `kl.mvout` with `kliobuftop` not a multiple of 16 or without `Zklio` (<<KLE-instruction-mv>>); or `vstart` {ne} 0 on an instruction that produces no `vstart` value (Rule <<KLE-GR-vector-MDH-operand>>), other than `kl.mgmt`.
 . On a hart that implements `mstatus.VS`, a KLE instruction with a vector operand while `mstatus.VS`, or `vsstatus.VS` when V=1, is Off (<<KLE-KLV>>).
 . An encoding of an unimplemented extension, or an access to a KLE CSR that the hart does not implement.
---
-
-KLE missing-CSK:: No CSK is configured: raised by every KLE instruction and KLE CSR access, except as <<KLE-CSK-requirements>> states.
-The CSK of the level of an export or import is not in use: raised by the `kl.mgmt` instructions that <<KLE-CSK-requirements>> lists.
-This second condition is locker-state-dependent and is checked in those instructions' stated steps, after the applicable locker-Off check.
-
-KLE locker-Off:: An access to a locker marked _Off_, except the destination access of a destructive configuration instruction other than `kl.clone`, `kl.rename` and `kl.swap`, and any access of a `kl.clone`, `kl.rename` or `kl.swap` whose source and destination are the same locker (<<KLE-destructive-config>>, <<KLE-instruction-clone>>, <<Zkl-ISA-priv.adoc#KLE-CSR-llockerstatus>>).
-`kl.load`, `kl.mvin` and `kl.setste` are not exempt.
-
-[[KLE-third-group-ILL-grounds,Third Group of Illegal-Instruction Exception Grounds]]Third Group of Illegal-Instruction Exception Grounds::
-+
---
-These grounds do not depend on the _State_ of a locker (Rule <<KLE-GR-management-check-order>>, item 7):
+| Illegal-instruction
+| 4 | No CSK is configured; every KLE instruction and KLE CSR access checks it, except as <<KLE-CSK-requirements>> states | KLE missing-CSK
+| 5 | The _klnamedlocker check_: a locker operand, explicit or through `klnamedlocker` (Rule <<KLE-GR-klnamedlocker-override>>), designates a locker that is not implemented (<<KLE-implemented-lockers>>); this exception cannot be emulated.
+A reference that designates no locker skips item 6 and makes the instruction fall through after item 8 (Rule <<KLE-GR-outcome-inert>>). | Illegal-instruction
+| 6 | An access to a locker whose `*llockerstatus` field in effect is _Off_ (<<Zkl-ISA-priv.adoc#KLE-CSR-llockerstatus>>), except the destination access of a destructive configuration instruction other than `kl.clone`, `kl.rename` and `kl.swap`, and any access of a `kl.clone`, `kl.rename` or `kl.swap` whose source and destination are the same locker (<<KLE-destructive-config>>, <<KLE-instruction-clone>>); `kl.load`, `kl.mvin` and `kl.setste` are not exempt | KLE locker-Off
+| 7
+a| [[KLE-third-group-ILL-grounds,Third Group of Illegal-Instruction Exception Grounds]]_Third group of illegal-instruction exception grounds._ These do not depend on the _State_ of a locker:
 
 . An MDH operand of `kl.mgmt` in `Vs` shorter than 128 bits, or a Form C `kl.mgmt` issued with `vstart` {ne} 0, whatever the operation (Rules <<KLE-GR-vector-MDH-operand>>, <<KLE-GR-management-check-order>>, <<KLE-instruction-mgmt>>).
 . A Form A–C `kl.exec` with `klstart` {ne} `vstart` {times} `SEW` / 8 (Rule <<KLE-GR-vector-MDH-operand>>).
@@ -2870,89 +2747,127 @@ These grounds do not depend on the _State_ of a locker (Rule <<KLE-GR-management
 . A `kl.load` or `kl.store` issued with `klnamedlocker` < 32 on an implementation that provides `Zklmem` by trap-and-emulate (<<KLE-unpriv-exts-overview>>).
 . A `kl.derive` whose `KLNL` operand names its other locker (<<KLE-instruction-derive>>).
 . A `kl.size` of Form B or C, or a `kl.avail` of any Form, that, while `mstatus.kleemulation` is 1, reaches its emulation dispatch with Machine fields that the KLE unit does not natively implement (<<KLE-instruction-size>>, <<Zkl-ISA-priv.adoc#KLE-kleemulation>>).
---
+| Illegal-instruction
+| 8 | For a `kl.load` or `kl.store` that designates a locker that is not inert, with a transfer window that is not empty: the address breakpoint of the first component access, then a load, resp. store, address-misaligned exception if the effective address is not 16-byte aligned (Rule <<KLE-GR-memory-instructions>>) | Breakpoint, address-misaligned
+|===
 
-[[KLE-fourth-group-ILL-grounds,Fourth Group of Illegal-Instruction Exception Grounds]]Fourth Group of Illegal-Instruction Exception Grounds::
-+
---
-These grounds depend on the _State_ of the locker (Rule <<KLE-GR-state-dependent-checks>>), and none applies to an inert locker:
+The other KLE exceptions are raised by the locker-state-dependent checks (Rule <<KLE-GR-state-dependent-checks>>) and by each instruction's stated steps.
+For each, <<KLE-exception-error-correspondence>> also gives the Error State that a handler that neither resolves nor forwards it sets under Rule <<Zkl-software.adoc#KLE-SR-handler-duty>>; the exception itself sets no Error State.
+
+[[KLE-exception-error-correspondence]]
+.Exceptions raised after Rule <<KLE-GR-management-check-order>>, and their Error States
+[cols="<3,<8,<3",options="header"]
+|===
+| Exception | Grounds | Error State
+| Illegal-instruction
+a| [[KLE-fourth-group-ILL-grounds,Fourth Group of Illegal-Instruction Exception Grounds]]_Fourth group of illegal-instruction exception grounds._ These depend on the _State_ of the locker, and none applies to an inert locker:
 
 . A transfer that the locker's _State_ does not admit, or a misaligned `klstart` (Rules <<KLE-GR-config-valid-state>>, <<KLE-GR-zkl-load-mv-allowed>>).
 . A `kl.mgmt` out of sequence (<<KLE-locker-management>>).
 . An instruction of Rule <<KLE-GR-iobuf-configured>> other than `kl.input` and `kl.output`, with an unconfigured KLIOBUF.
+| _Invalid_ if raised by an opening `kl.mgmt` after zeroizing its locker
+| KLE missing-CSK | The CSK of the level of an export or import is not in use, for the `kl.mgmt` instructions that <<KLE-CSK-requirements>> lists; checked in their stated steps, after the applicable locker-Off check | None
+| KLE unsupported-Metadata | Unsupported Metadata at a provisioning- or import-opening `kl.mgmt`, which leaves the locker _Unconfigured_ (<<KLE-MVR-open>>); only an M-mode handler can resolve it, by emulating the Machine (<<Zkl-ISA-priv.adoc#KLE-unsupported-handling>>). Accessing or using a locker in State `kl_stateext_unsupported` raises none | _Unsupported_
+| KLE privilege-violation | A usage instruction that the _UsagePolicy_ denies (Rule <<KLE-GR-outcome-valid-state>>), or any use, clone or restriction of a locker in a Configuration State (Rule <<KLE-GR-outcome-config-state>>) | _Privilege Violation_; a locker in a Configuration State keeps its _State_
+| KLE clock-unavailable | The secure clock cannot be read to check a non-zero _ExpirationDate_ (<<KLE-Metadata-expiration-date>>) | _Expired_
+| KLE out-of-memory | Insufficient KLF capacity for provisioning, import, or cloning (<<KLE-locker-management>>, <<KLE-instruction-clone>>) | _Out of Memory_
+| KLE RBG-unavailable | Random bits that an operation needs remain unavailable past the bound of Rule <<KLE-GR-rbg-failure>> | _Invalid_
+| Memory exceptions | The load/store address breakpoint, address-misaligned, and page, guest-page and access-fault exceptions of a KLE memory instruction (<<KLE-GR-memory-instructions>>, <<KLE-Memory-Model>>) | _Invalid_ if raised by an opening `kl.mgmt` after zeroizing its locker
+3+| So does any other exception that an opening `kl.mgmt` raises after zeroizing its locker.
+For `kl.clone` and `kl.derive`, which name two lockers, the Error State is set on the locker on which the exception is raised: for `kl.clone`, the destination of a KLE out-of-memory exception; for `kl.derive`, the endpoint where the failing check is detected, the source being checked first (Rule <<KLE-GR-derive-check-order>>).
+The KLE fatal-error and KLE locker-Off exceptions, and a KLE missing-CSK exception at item 4 of <<KLE-check-order-table>>, correspond to no Error State.
+|===
+
+_KLE fatal-error._ A fatal condition is fatal for one hart or for every hart that the KLE unit serves.
+A corruption of the KLE state of one hart, that is, of its KLF (<<KLE-KLF>>), KLIOBUF, authentication registers, KLE CSRs, or a CSK that it holds under the first or second way (<<KLE-CSK-requirements>>), causes a hart KLE state reset of that hart (<<KLE-reset-and-m-mode-only>>).
+A corruption of state internal to the KLE unit causes a KLE unit reset, and with it a hart KLE state reset of each hart that the KLE unit serves.
+A KLE unit that does not become active (<<KLE-unit-activation>>) is also fatal for every hart that it serves; this condition persists and causes no further reset.
+Implementations may define other fatal conditions and state their scope, which determines the reset as above.
+For each hart for which a condition is fatal, detection and the reset may be synchronous or asynchronous; the KLE unit records the condition, and a hart reset clears the record of a condition that does not persist.
+The first KLE instruction or KLE CSR access issued after detection, or in flight and not retired at detection, performs no further operation and raises the exception at item 2 of Rule <<KLE-GR-management-check-order>>, with `xepc` holding its address; a prefix that it has already committed stays committed (Rule <<KLE-GR-precise-halt>>), and an instruction that completes in the background (Rule <<KLE-GR-resumability-options>>, option 1) has retired.
+The reset takes effect no earlier than the detection and no later than when that instruction or access raises the exception, or at detection if an instruction is completing in the background.
+If it takes effect earlier, the KLE unit retains only the internal state needed to raise the exception, and clears it when it raises the exception; meanwhile, no instruction accesses the KLF.
+A persisting fatal condition is not cleared: every later KLE instruction and KLE CSR access raises the exception again.
+The condition is not recoverable.
+
+[horizontal]
+[[KLE-exception-state-change,R16]]R16:: _Exceptions are precise._ A KLE fatal-error exception is accompanied by the reset that its fatal condition causes, if any (<<KLE-error-architecture>>).
+Any other exception leaves the KLE state unchanged, except for the following changes, which the instruction makes before or while it raises the exception, and which are kept and not rolled back when the exception is taken:
++
 --
-
-KLE unsupported-Metadata:: Unsupported Metadata at a provisioning- or import-opening `kl.mgmt`, which leaves the locker _Unconfigured_ (<<KLE-MVR-open>>).
-Only an M-mode handler can resolve it, by emulating the Machine (<<Zkl-ISA-priv.adoc#KLE-unsupported-handling>>).
-Accessing or using a locker in State `kl_stateext_unsupported` raises no such exception.
-
-KLE privilege-violation:: A usage instruction that the _UsagePolicy_ denies (Rule <<KLE-GR-outcome-valid-state>>), or any use, clone or restriction of a locker in a Configuration State (Rule <<KLE-GR-outcome-config-state>>).
-
-KLE clock-unavailable:: The secure clock cannot be read to check a non-zero _ExpirationDate_ (<<KLE-Metadata-expiration-date>>).
-
-KLE out-of-memory:: Insufficient KLF capacity for provisioning, import, or cloning (<<KLE-locker-management>>, <<KLE-instruction-clone>>).
-
-KLE RBG-unavailable:: Random bits that an operation needs remain unavailable past the bound of Rule <<KLE-GR-rbg-failure>>.
-
-Memory exceptions:: The load/store address breakpoint, address-misaligned, and page, guest-page and access-fault exceptions of a KLE memory instruction (<<KLE-GR-memory-instructions>>, <<KLE-Memory-Model>>).
+* the destructive step (<<KLE-destructive-config>>) of a provisioning- or import-opening `kl.mgmt` or of a `kl.clone`, which zeroizes the locker, resp. clears the destination as `kl.clear` would (<<KLE-instruction-clone>>), updates `klnamedlocker` (Rule <<KLE-GR-klnamedlocker-updates>>), and sets to Dirty every `*llockerstatus` field in effect for that locker and every `KLS` field in effect;
+* the zeroization of `SIV`, `IMPQUAL` and `SIV2` by an import-opening `kl.mgmt` (<<KLE-MVR-open>>);
+* on a KLE missing-CSK exception with `mtval` = 8 + L, with `Smklmultcsk` and `mklcfg` implemented, setting _CSKSel_ to L as a write of L to `mklcfg` with _CSKErase_ = 0 does (<<Zkl-ISA-priv.adoc#KLE-CSR-mklcfg>>); under the first CSK establishment way, this also abandons a partially written `mklcsk` group;
+* the effects of a restart of a checkpointable operation (Rule <<KLE-GR-progress-discard>>, event 1) that precedes a KLE RBG-unavailable exception: the zeroing of the progress field _P_, the destruction of the material, and the clearing of the flag of an ephemeral random value (Rule <<KLE-GR-long-running-progress>>);
+* the clearing of `klstart` by a `kl.mgmt` (<<KLE-outcomes>>, note 2); and
+* the completed prefix, and the `klstart` that records it, that a memory instruction commits when one of its component accesses raises a memory exception (Rules <<KLE-GR-memory-instructions>> and <<KLE-GR-resumability-options>>).
+--
++
+For a resumed instruction, "`unchanged`" refers to the state when it is issued again, not at the halt.
+The prefix that earlier attempts committed is part of that state and is not undone.
 
 // ////////////////////////////////////////////////////////////////////
 
 [[KLE-error-states]]
-=== Error States
+=== Outcomes and Error States
 
-These conditions set an Error State without an exception; the list is informative, and the cited Rules govern:
+[[KLE-GR-outcomes,R14]]R14:: _Fall-Through Outcome._ An instruction with a Fall-Through Outcome makes no check beyond those of Rule <<KLE-GR-management-check-order>>, and reads no operand other than its locker designators and those that these checks inspect.
+It accesses no memory and needs no configured KLIOBUF; a Form D `kl.exec` that falls through does not need `Zklio` either.
 
-* _Invalid_:
-** invalid Metadata or SKID (<<KLE-Metadata-validity>>, <<KLE-system-keys>>);
-** an instruction that the Machine, its State or _MachinePolicy_ does not admit (Rule <<KLE-GR-valid-state-admission>>, <<Zkl-ISA-machines.adoc#KLE-MGR-policy-gate>>), or a `kl.derive` that fails a check of Rule <<KLE-GR-checks>>;
-** a `kl.rstrl` or `kl.rstrv` that narrows _MachinePolicy_ to a value that the Machine forbids (Rule <<KLE-GR-config-valid-state>>);
-** a transfer window of a length that the Machine does not admit, or a `klstart` inside it that is not an interruption point (Rule <<KLE-GR-transfer-window-checks>>);
-** a permanent RBG failure while the KLE unit is active (Rule <<KLE-GR-rbg-failure>>);
-** a configuration error of the Machine (Rule <<Zkl-ISA-machines.adoc#KLE-MGR-config-data-error>>);
-** a field that fails its check when a `kl.derive` transfer completes, unless its Machine specifies another outcome (Rule <<KLE-GR-derive-rule-both-fixed-size>>);
-** a provisioning completion with a non-zero _AuxDataLen_ or _ADSDropped_ (<<KLE-locker-management>>);
-** a system-specific import whose MDH does not match its format, or whose format check fails when the format does not authenticate its data, or whose conversion or policy translation fails (Rules <<KLE-GR-sysfmt-mdh>> and <<KLE-GR-sysfmt-completion>>).
-* _Expired_: an _ExpirationDate_ that has passed (<<KLE-Metadata-expiration-date>>).
-* _Privilege Violation_:
-** a failed narrowing (<<KLE-Metadata-narrowing>>, <<KLE-instruction-restrict>>, Rule <<KLE-GR-narrowing>>);
-** a SKID resolution whose _SCProtection_ does not include the minimum that the SKS associates with the SKID (<<KLE-SC-ordering>>, Rule <<KLE-GR-skid-resolution>>);
-** a restricted `kl.derive` into a destination whose _SCProtection_ does not include that of the source (<<KLE-SC-ordering>>), or that is _Transparent_ while the source is not (Rule <<KLE-GR-narrowing>>);
-** a system-specific import whose declared _SCProtection_ does not include the minimum that its format requires (<<KLE-SC-ordering>>, Rule <<KLE-GR-sysfmt-completion>>).
-* _Authentication Failed_:
-** a failed SCC authentication, at the completion of an import (<<KLE-SCC-import>>) or of an export (<<KLE-mgmt-completes-export>>), so software checks the _State_ after both;
-** a failed check that a system-specific format defines, when the format authenticates its data (Rule <<KLE-GR-sysfmt-completion>>).
-* Any Error State: the one that a `kl.setste` names (Rule <<KLE-GR-error-state-can-be-reconfigured>>).
+[[KLE-outcomes]]
+.Outcomes of the checks: every instruction has exactly one
+[cols="<2,<3,<2,<3",options="header"]
+|===
+| Outcome | Locker and other KLE state | Output window^1^ | `klstart`^2^
+| Operation | As the instruction states | Written | 0
+| Exception | Unchanged, except as Rule <<KLE-exception-state-change>> states | Unchanged | Unchanged, except as Rule <<KLE-exception-state-change>> states
+| Fall-Through Outcome | Unchanged, except `klnamedlocker` as Rule <<KLE-GR-klnamedlocker-updates>> states | Zeros | 0
+| Error State | The instruction retires, keeping the prefix that it has committed; the locker enters the Error State, its Content cleared (Rule <<KLE-GR-clear-locker-content-error-state>>) | Zeros | 0
+| Empty window (Rule <<KLE-GR-transfer-window-checks>>, item 1) | Unchanged | Unchanged | 0
+4+| ^1^ The part of the output window that the instruction has not written; only `kl.exec` and `kl.mvout` have one.
+For `kl.exec`: elements [`vstart`, `vl`-1] of `Vd`, or bytes [`klstart`, `kliobuftop`-1] of the KLIOBUF; a Form D `kl.exec` that falls through, or that item 3 or 4 of Rule <<KLE-GR-outcome-valid-state>> transitions to an Error State, takes these bytes as its window whatever its native Form, with no length or granularity check.
+For `kl.mvout`: its destination GPRs; elements [`vstart`, `vl`-1] of its vector destination, the tail following the tail-agnostic policy; or bytes [0, `kliobuftop`-1] of the KLIOBUF.
+Elements below `vstart` are unchanged, and an unconfigured KLIOBUF is not accessed. +
+^2^ For an instruction that honors `klstart` (<<KLE-CSR-klstart>>), except `kl.mvin` and `kl.mvout`, which keep it; a precise halt sets it as Rule <<KLE-GR-precise-halt>> states.
+`kl.clearall` also writes 0 to it, and so does every `kl.mgmt` that passes items 1–6 of Rule <<KLE-GR-management-check-order>>, whatever its outcome (Rule <<KLE-exception-state-change>>); any other instruction leaves it unchanged.
+|===
+
+[horizontal]
+[[KLE-GR-clear-locker-content-error-state,R15]]R15:: _Errors live in the locker._ A locker that enters an Error State clears its Content beyond the MDH and releases the internal resources that held it, any ADS included.
+_AuxDataLen_ and _ADSDropped_ are set to 0, as are a _Version_ of 3 (<<KLE-system-specific-import>>) and a _KeyType_ of 2, and every implementation-defined field or subfield (<<KLE-MachineUse>>).
+The instruction that causes the transition has the Error State outcome of <<KLE-outcomes>>.
+
+
+[[KLE-error-state-causes]]
+.Conditions that set an Error State without an exception (informative: the cited Rules govern)
+[cols="<2,<9",options="header"]
+|===
+| Error State | Condition
+.9+| _Invalid_
+| Invalid Metadata or SKID (<<KLE-Metadata-validity>>, <<KLE-system-keys>>)
+| An instruction that the Machine, its State or _MachinePolicy_ does not admit (Rule <<KLE-GR-valid-state-admission>>, <<Zkl-ISA-machines.adoc#KLE-MGR-policy-gate>>), or a `kl.derive` that fails a check of Rule <<KLE-GR-checks>>
+| A `kl.rstrl` or `kl.rstrv` that narrows _MachinePolicy_ to a value that the Machine forbids (Rule <<KLE-GR-config-valid-state>>)
+| A transfer window of a length that the Machine does not admit, or a `klstart` inside it that is not an interruption point (Rule <<KLE-GR-transfer-window-checks>>)
+| A permanent RBG failure while the KLE unit is active (Rule <<KLE-GR-rbg-failure>>)
+| A configuration error of the Machine (Rule <<Zkl-ISA-machines.adoc#KLE-MGR-config-data-error>>)
+| A field that fails its check when a `kl.derive` transfer completes, unless its Machine specifies another outcome (Rule <<KLE-GR-derive-rule-both-fixed-size>>)
+| A provisioning completion with a non-zero _AuxDataLen_ or _ADSDropped_ (<<KLE-locker-management>>)
+| A system-specific import whose MDH does not match its format, or whose format check fails when the format does not authenticate its data, or whose conversion or policy translation fails (Rules <<KLE-GR-sysfmt-mdh>> and <<KLE-GR-sysfmt-completion>>)
+| _Expired_ | An _ExpirationDate_ that has passed (<<KLE-Metadata-expiration-date>>)
+.4+| _Privilege Violation_
+| A failed narrowing (<<KLE-Metadata-narrowing>>, <<KLE-instruction-restrict>>, Rule <<KLE-GR-narrowing>>)
+| A SKID resolution whose _SCProtection_ does not include the minimum that the SKS associates with the SKID (<<KLE-SC-ordering>>, Rule <<KLE-GR-skid-resolution>>)
+| A restricted `kl.derive` into a destination whose _SCProtection_ does not include that of the source (<<KLE-SC-ordering>>), or that is _Transparent_ while the source is not (Rule <<KLE-GR-narrowing>>)
+| A system-specific import whose declared _SCProtection_ does not include the minimum that its format requires (<<KLE-SC-ordering>>, Rule <<KLE-GR-sysfmt-completion>>)
+.2+| _Authentication Failed_
+| A failed SCC authentication, at the completion of an import (<<KLE-SCC-import>>) or of an export (<<KLE-mgmt-completes-export>>), so software checks the _State_ after both
+| A failed check that a system-specific format defines, when the format authenticates its data (Rule <<KLE-GR-sysfmt-completion>>)
+| Any | The one that a `kl.setste` names (Rule <<KLE-GR-error-state-can-be-reconfigured>>)
+|===
 
 Two outcomes are not Error States: a Machine enters _Failure_ on a data error (Rule <<Zkl-ISA-machines.adoc#KLE-MGR-config-data-error>>) or on a failed verification of an AEAD tag or a signature, which is a result, not an error; and an ADS that fails its check at import is dropped, the SCC accepted (<<KLE-SCC-import>>).
 
 // ////////////////////////////////////////////////////////////////////
-
-[[KLE-error-exception-correspondence]]
-=== Correspondence of Exceptions to Error States
-
-For each KLE exception, <<KLE-exception-error-correspondence>> gives the outcome produced, under Rule <<Zkl-software.adoc#KLE-SR-handler-duty>>, by a handler that neither resolves nor forwards it.
-The exception itself sets no Error State.
-
-[[KLE-exception-error-correspondence]]
-.Error State that a handler that neither resolves nor forwards an exception sets
-[cols="<2,<3",options="header"]
-|===
-| Exception | Error State
-| KLE fatal-error | None: the condition is not recoverable.
-| KLE missing-CSK | None.
-| KLE locker-Off | None.
-| KLE unsupported-Metadata | _Unsupported_
-| KLE privilege-violation | _Privilege Violation_; a locker in a Configuration State keeps its _State_.
-| KLE clock-unavailable | _Expired_
-| KLE out-of-memory | _Out of Memory_
-| KLE RBG-unavailable | _Invalid_
-| Any other exception that an opening `kl.mgmt` raises after zeroizing its locker | _Invalid_
-|===
-For `kl.clone` and `kl.derive`, which name two lockers, that State is set on the locker on which the exception is raised: for `kl.clone`, the destination of a KLE out-of-memory exception; for `kl.derive`, the endpoint where the failing check is detected, the source being checked first (Rule <<KLE-GR-derive-check-order>>).
-
-// ////////////////////////////////////////////////////////////////////
-
 [[KLE-CC-management]]
 == Management of Cryptographic Contexts
 
@@ -2967,6 +2882,27 @@ Throughout, KLE preserves the integrity of the MDH and the confidentiality and i
 Binary compatibility holds across implementations that support the same sub-extensions.
 
 <<Zkl-software.adoc#KLE-pseudocode-examples>> provides guidelines for system software.
+
+// ////////////////////////////////////////////////////////////////////
+
+[[KLE-content-confidentiality]]
+=== Content Confidentiality
+
+// The following Rules protect the Content of a CC in two ways: it leaves a locker only sealed, and CCs that pertain only to certain chip families or devices cannot be disclosed to other chip families or devices.
+
+[horizontal]
+[[KLE-GR-no-extraction,R8]]R8:: _Secrets flow downhill_ (<<KLE-ISA-Principle-hidden-keys>>, <<KLE-ISA-Principle-no-privilege-elevation>>). Once the provisioning, or the base import of a system-specific format (<<KLE-system-specific-import>>), that binds a key to its Metadata completes, no instruction returns in clear the key or any other secret field of the Content, except as a `kl.exec` output that the Machine defines (Rule <<KLE-GR-exec-implies-unrestricted>>) or, with _Transparent_ = 1, in the clear blocks of an SCC (Rule <<KLE-GR-scc-clear-blocks>>).
+Otherwise a secret leaves a locker only inside an SCC (<<KLE-SCC-export>>), or by a `kl.derive` into a locker whose policies are at least as strict (Rules <<KLE-GR-narrowing>>, <<KLE-GR-derive-pairs>>).
+
+[[KLE-rules-masked-implementations]]
+[horizontal]
+[[KLE-GR-single-share,R54]]R54:: _Single-share export._ A multi-share implementation of a Machine provisions, imports and exports all its keys and secrets as reconstructed values.
+// The reconstruction may be only conceptual, and is protected as <<KLE-KLF>> recommends.
+Such an implementation may copy System Key material from the SKS into the locker and expand it into shares, but exports the key only as its SKID (Rule <<KLE-GR-skid-field>>).
+No ADS, alone or combined with any other data that KLE exports, including other SCCs of the same CC, may allow or facilitate recovering a key value configured by a SKID, a key that the Machine derives from it, or a value that the state mask of Rule <<KLE-GR-skid-field>> hides.
+
+NOTE: Reconstructing or re-randomizing a key is usually inexpensive, for instance when a block cipher in counter mode generates the masks.
+An implementation with a slower share generator may keep shares or masks in the ADS.
 
 // ////////////////////////////////////////////////////////////////////
 
@@ -3091,20 +3027,6 @@ With _ADSDropped_ = 1, `content2_size` counts as zero.
 Bytes of `Content` beyond `max_admissible` belong to a discarded ADS (<<KLE-SCC-import>>) and are not transferred.
 The transferred part of `S` ends at `image_end` = _ContentOffset_ + min(`content_size`, `max_admissible`).
 Accesses to `S` are 16-byte granular: the management transfer instructions (Rule <<KLE-GR-locker-less-transfers>>) transfer whole 16-byte blocks, and all their offsets and lengths, `klstart`, `content_size`, `max_admissible`, `image_size` and `image_end`, are multiples of 16.
-
-// ////////////////////////////////////////////////////////////////////
-
-[[KLE-rules-masked-implementations]]
-=== Single-Share Key Export Rule for Masked Implementations
-
-[horizontal]
-[[KLE-GR-single-share,R54]]R54:: _Single-share export._ A multi-share implementation of a Machine provisions, imports and exports all its keys and secrets as reconstructed values.
-// The reconstruction may be only conceptual, and is protected as <<KLE-KLF>> recommends.
-Such an implementation may copy System Key material from the SKS into the locker and expand it into shares, but exports the key only as its SKID (Rule <<KLE-GR-skid-field>>).
-No ADS, alone or combined with any other data that KLE exports, including other SCCs of the same CC, may allow or facilitate recovering a key value configured by a SKID, a key that the Machine derives from it, or a value that the state mask of Rule <<KLE-GR-skid-field>> hides.
-
-NOTE: Reconstructing or re-randomizing a key is usually inexpensive, for instance when a block cipher in counter mode generates the masks.
-An implementation with a slower share generator may keep shares or masks in the ADS.
 
 // ////////////////////////////////////////////////////////////////////
 
