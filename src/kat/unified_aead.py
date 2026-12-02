@@ -3,7 +3,7 @@
 The instruction interface uses aead_model's bit-valued operands.  The common
 driver below uses no algorithm IDs. Raw Content import assumes SCC authentication;
 the KAT separately checks authentication of the public counter prefix and MDH
-`MachineUse` flags.
+`MachineProgress` flags.
 """
 import hmac
 
@@ -290,7 +290,7 @@ class UnifiedAEAD(Base):
         return header + v2b(self.ad_hash if self.two_pt else self.received_tag, 16) + sc
 
     def import_(self, sc, st, machine_use=0):
-        """Restore authenticated Content and MachineUse into a locker."""
+        """Restore authenticated Content and MachineProgress into a locker."""
         if self.st == INV: return
         try:
             need(len(sc) == len(self.export()))

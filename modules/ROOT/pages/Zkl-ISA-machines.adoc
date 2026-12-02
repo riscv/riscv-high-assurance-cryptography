@@ -361,12 +361,12 @@ The instruction that provides the tag or MAC to verify performs the verification
 --
 +
 <<KLE-CMAC-mode>>, <<KLE-HMAC>> and the AEAD Machines of <<KLE-unified-AEAD>> compare a prefix of the tag or MAC, and KMAC128 and KMAC256 of <<KLE-KMAC>> a MAC of that length.
-Every verification of a locker of these Machines compares the same number of bits, `tag_len_p`, which the _AuxInfo_ field of its MDH holds (<<Zkl-ISA-unpriv.adoc#KLE-MachineUse>>):
+Every verification of a locker of these Machines compares the same number of bits, `tag_len_p`, which the _MachineParams_ field of its MDH holds (<<Zkl-ISA-unpriv.adoc#KLE-MachineProgress>>):
 +
 --
 * `tag_len_p` is one of the tag lengths that the Machine admits, and the full length if _KeyType_ = 1: 128 for the AEAD Machines, `b` for CMAC, KMAC128 and KMAC256, and `t` for HMAC.
-A provisioning or import whose _AuxInfo_ holds another value completes into Error State _Invalid_ (Rule <<KLE-MGR-check-on-write>>).
-* Provisioning keeps the _AuxInfo_ of the PI, and entering _Ready_ leaves it unchanged; these Machines define all its bits, so `kl.clearads` and an import without ADS leave it unchanged too.
+A provisioning or import whose _MachineParams_ holds another value completes into Error State _Invalid_ (Rule <<KLE-MGR-check-on-write>>).
+* Provisioning keeps the _MachineParams_ of the PI, and entering _Ready_ leaves it unchanged; these Machines define all its bits, so `kl.clearads` and an import without ADS leave it unchanged too.
 * A locker whose `tag_len_p` is shorter than the full length is not a `kl.derive` destination (<<KLE-derive-endpoints>>).
 * A `kl.setst` naming _Hash_Verify_ whose `Xs` is not a multiple of 8 or, capped at the full length, differs from `tag_len_p` transitions the locker to Error State _Invalid_.
 * In the AEAD Machines, a Form B `kl.setst` naming _Set_Tag_Value_ whose `Xs` differs from `tag_len_p` transitions the locker to Error State _Invalid_.
@@ -389,7 +389,7 @@ The only interruption point of a `kl.exec` in such a State, or of one that proce
 
 [[KLE-MGR-load-long-field,MR14]]MR14:: _Long fields transferred by several `kl.exec`._
 A State _X_ that loads a long field from `INPUT`, or emits one to `OUTPUT`, over several `kl.exec` names a state field _W_ that records the amount transferred so far, in bits or bytes.
-Where _W_ is a field of the MDH, such as _MachineUse_, `kl.rstr*` cannot write it (<<Zkl-ISA-unpriv.adoc#KLE-instruction-restrict>>).
+Where _W_ is a field of the MDH, such as _MachineProgress_, `kl.rstr*` cannot write it (<<Zkl-ISA-unpriv.adoc#KLE-instruction-restrict>>).
 A digest or XOF output that a State emits from its internal state is not a long field: its Machine defines the progress and the outcome of an excess `KLLEN`, as <<KLE-hash-functions-MACs-XOFs>> does.
 
 . *Entry.* Entering _X_ zeroes _W_. Entering a loading State also zeroes the field or, for a field processed as loaded (item 7), sets the state that absorbs it as its Machine states for entering _X_.
@@ -625,7 +625,7 @@ CBC and CFB process data; OFB, like CTR (<<KLE-keystream-modes>>), generates a k
 Parameters::
 * `b` = block size (`b` a multiple of 8), with 64 {le} `b` {le} 128.
 * `k` = key size (`k` a multiple of 8).
-* `u` = segment size in bits (CFB only), with 0 < `u` {le} `b`, a parameter of the CC held in _AuxInfo_ (see the Behavior below).
+* `u` = segment size in bits (CFB only), with 0 < `u` {le} `b`, a parameter of the CC held in _MachineParams_ (see the Behavior below).
 * Granularity: `b` bits in CBC and OFB; 8 bits in CFB, where a `KLLEN` below `u` violates it (Rule <<KLE-MGR-granularity>>).
 
 Data Structures::
@@ -643,7 +643,7 @@ Data Structures::
 * *Internal State*:
  ** `key`: `k` bits.
  ** `IV`: `b` bits, the chaining value: the initialization vector at first; then the last ciphertext block in CBC, the input block of cite:[nist-SP-800-38A-1] in CFB as a byte string (the last bits of the initialization vector followed by the ciphertext segments), and the last keystream block in OFB.
- ** `u`: 8 bits (CFB only), held in _AuxInfo_[7:0] of the MDH, not serialized.
+ ** `u`: 8 bits (CFB only), held in _MachineParams_[7:0] of the MDH, not serialized.
 
 * *Serialized Content*:
 +
@@ -675,9 +675,9 @@ State Machine::
 * *Behavior:*
  ** When entering _Ready_, `IV` {leftarrow} 0.
 
- ** In CFB, the segment size is fixed at provisioning: `u` = _AuxInfo_[7:0] (<<Zkl-ISA-unpriv.adoc#KLE-MachineUse>>), and _AuxInfo_[15:8] is zero.
-    A provisioning or import whose _AuxInfo_ violates this, or has `u` outside 0 < `u` {le} `b`, completes into Error State _Invalid_ (Rule <<KLE-MGR-check-on-write>>).
-    Provisioning keeps the _AuxInfo_ of the PI, and no operation changes it: CFB defines all its bits, so entering _Ready_, `kl.clearads` and an import without ADS leave it unchanged.
+ ** In CFB, the segment size is fixed at provisioning: `u` = _MachineParams_[7:0] (<<Zkl-ISA-unpriv.adoc#KLE-MachineProgress>>), and _MachineParams_[15:8] is zero.
+    A provisioning or import whose _MachineParams_ violates this, or has `u` outside 0 < `u` {le} `b`, completes into Error State _Invalid_ (Rule <<KLE-MGR-check-on-write>>).
+    Provisioning keeps the _MachineParams_ of the PI, and no operation changes it: CFB defines all its bits, so entering _Ready_, `kl.clearads` and an import without ADS leave it unchanged.
     With `u` = `b` the Machine is the full-block CFB.
 
  ** When entering _Encrypt_, _Decrypt_ or _Operate_, `LOAD_FIXED_FIELD(IV, b)` (<<KLE-op-load-fixed-field>>) loads the initialization vector.
@@ -1093,7 +1093,7 @@ The individual sections of these Machines give their parameters, data structures
 | Ascon-AEAD128 with Nonce Masking | Ascon | Supplied 128-bit nonce, masked internally | 64 to 128 bits, a multiple of 8 | One PT, one CT
 |===
 
-Supplied-nonce profiles begin with nonce setup. Preset-nonce profiles begin with AD and retain their decryption-only _MachinePolicy_. Every current profile has transfer-block size `b` = 128. `glog` is 3 for GCM, GCM-SIV and OCB, and 0 for Ascon-AEAD128. The selected Machine's `tag_len_p` remains in _AuxInfo_. Each Machine's Parameters give `b`, `glog`, its nonce lengths, its `tag_len_p` values, and its bounds on `ad_len` and `data_len`, if any.
+Supplied-nonce profiles begin with nonce setup. Preset-nonce profiles begin with AD and retain their decryption-only _MachinePolicy_. Every current profile has transfer-block size `b` = 128. `glog` is 3 for GCM, GCM-SIV and OCB, and 0 for Ascon-AEAD128. The selected Machine's `tag_len_p` remains in _MachineParams_. Each Machine's Parameters give `b`, `glog`, its nonce lengths, its `tag_len_p` values, and its bounds on `ad_len` and `data_len`, if any.
 
 Data Structures::
 
@@ -1103,7 +1103,7 @@ Each Unified AEAD Content begins with a public prefix holding those of the follo
 * `nonce_len`: supplied-nonce length, held by a Machine that admits more than one: in the prefix by GCM; OCB holds it with its `nonce`, outside the prefix (<<KLE-OCB-mode>>).
 * `last_block_len`: meaningful length of a final piece.
 
-The Unified AEAD profiles define four flags in _MachineUse_, in every Valid State: `tag_received` in bit 0, `ad_absorbed` in bit 1, `generated_siv` in bit 2 and `data_absorbed` in bit 3.
+The Unified AEAD profiles define four flags in _MachineProgress_, in every Valid State: `tag_received` in bit 0, `ad_absorbed` in bit 1, `generated_siv` in bit 2 and `data_absorbed` in bit 3.
 These flags are public, authenticated MDH state:
 
 * the _Set_Tag_Value_ `kl.exec` sets `tag_received`;
@@ -1111,7 +1111,7 @@ These flags are public, authenticated MDH state:
 * the `kl.exec` that issues a SIV sets `generated_siv`, which a Machine without `TwoPTPasses` keeps zero;
 * the first `kl.exec` that commits PT or CT sets `data_absorbed`, which a Machine holding `data_len` keeps zero.
 
-The remaining bits of _MachineUse_ are implementation-defined (<<Zkl-ISA-unpriv.adoc#KLE-MachineUse>>).
+The remaining bits of _MachineProgress_ are implementation-defined (<<Zkl-ISA-unpriv.adoc#KLE-MachineProgress>>).
 Entering _Ready_ clears the flags and zeroes the received tag, held in `rx_tag`; a SIV Machine, such as GCM-SIV, names it `SIV`.
 
 Entering _Ready_ also zeroes the counters and `last_block_len`, where the Machine holds them.
@@ -1533,7 +1533,7 @@ Parameters::
 * `c` = 32 = counter size in bits.
 * Input granularity: 8 bits (`glog` = 3; <<KLE-unified-AEAD>>).
 * Nonce lengths: an IV of a multiple of 8 bits from 8 to 8192 bits, held in `nonce_len`.
-* `tag_len_p` = 128, 120, 112, 104, 96 or 64, the tag lengths of cite:[nist-SP-800-38D] {sect}5.2.1.2 other than 32 (Rule <<KLE-MGR-tag-verify>>); held in _AuxInfo_.
+* `tag_len_p` = 128, 120, 112, 104, 96 or 64, the tag lengths of cite:[nist-SP-800-38D] {sect}5.2.1.2 other than 32 (Rule <<KLE-MGR-tag-verify>>); held in _MachineParams_.
 * The AD holds at most 2^64^ − 1 bits and the plaintext or ciphertext at most 2^39^ − 256 bits, the bounds of cite:[nist-SP-800-38D] {sect}5.2.1.1. A `kl.exec` that would carry `ad_len` or `data_len` past its bound transitions the locker to Error State _Invalid_ and performs no operation (<<KLE-unified-AEAD>>).
 
 Data Structures::
@@ -1920,7 +1920,7 @@ Parameters::
 * `c` = 32 = counter size.
 * Input granularity: 8 bits (`glog` = 3; <<KLE-unified-AEAD>>).
 * Nonce length: 96 bits.
-* `tag_len_p` = `b` = 128, the only tag length of cite:[RFC8452] (Rule <<KLE-MGR-tag-verify>>); held in _AuxInfo_.
+* `tag_len_p` = `b` = 128, the only tag length of cite:[RFC8452] (Rule <<KLE-MGR-tag-verify>>); held in _MachineParams_.
 * A plaintext or ciphertext holds at most 2^32^ blocks, the final partial block included: the `P_MAX` of cite:[RFC8452] {sect}6. The AD holds at most the `A_MAX` of cite:[RFC8452] {sect}6, 2^36^ bytes. A `kl.exec` that would carry `data_len` or `ad_len` past 2^39^ bits transitions the locker to Error State _Invalid_ and performs no operation (<<KLE-unified-AEAD>>).
 
 Data Structures::
@@ -2152,7 +2152,7 @@ Parameters::
   The caller keeps the uniqueness of the nonce and the recommendation of
   cite:[RFC7253] {sect}5 that a key process at most 2^48^ blocks in total, the associated data included
   (Rule <<KLE-MGR-caller-limits>>).
-* `tag_len_p` = 128, 96 or 64, the tag lengths of the AEAD algorithms of cite:[RFC7253] (Rule <<KLE-MGR-tag-verify>>); held in _AuxInfo_.
+* `tag_len_p` = 128, 96 or 64, the tag lengths of the AEAD algorithms of cite:[RFC7253] (Rule <<KLE-MGR-tag-verify>>); held in _MachineParams_.
 * Input granularity: 8 bits (`glog` = 3; <<KLE-unified-AEAD>>).
 * Nonce lengths: every bit length from 6 to 120, held in `nonce_len`: the nonce is a bit string and need not fill whole bytes.
 +
@@ -2595,7 +2595,7 @@ Data Structures::
  ** `key`: `k` bits.
  ** `hash`: `b` bits.
  ** `last_block_len`: an integer in the range 0 to `b`, serialized on 32 bits.
- ** `tag_len_p`: the length of every MAC that the locker outputs, and the number of bits that every verification compares (Rule <<KLE-MGR-tag-verify>>): a multiple of 8 from 64 to `b`, and `b` if _KeyType_ = 1; held in _AuxInfo_, not serialized.
+ ** `tag_len_p`: the length of every MAC that the locker outputs, and the number of bits that every verification compares (Rule <<KLE-MGR-tag-verify>>): a multiple of 8 from 64 to `b`, and `b` if _KeyType_ = 1; held in _MachineParams_, not serialized.
  ** `absorbed_any`: a boolean, set once a block has been absorbed in _Hash_Absorb_.
  ** `absorbed_all`: a boolean, set once the last block has been absorbed.
 
@@ -3227,7 +3227,7 @@ A system-specific import (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-sysfmt-completion>>)
   *** `cumul_len`: int. Cumulative length of data absorbed so far, for the padding of SHA-2 and SM3, and, in the NIK variant, for the `K0` load in _Set_Key_; a SHA-3 `H` holds it in the NIK variant only (<<KLE-SHA-3>>).
   *** `block`: `b` bits. Included only if a partial block is maintained, for instance when the inputs are not directly absorbed into `state`.
  ** `K0`: `b` bits, the value `K0` as per cite:[nist-fips-198-1] {sect}4, Steps 1 to 3.
- ** `tag_len_p`: the number of bits that every verification compares (Rule <<KLE-MGR-tag-verify>>): a multiple of 8 from 64 to `t`, and `t` if _KeyType_ = 1; held in _AuxInfo_, not serialized.
+ ** `tag_len_p`: the number of bits that every verification compares (Rule <<KLE-MGR-tag-verify>>): a multiple of 8 from 64 to `t`, and `t` if _KeyType_ = 1; held in _MachineParams_, not serialized.
  ** `HasKey` (NIK variant only): Boolean, bit 0 of _StateExtension_, recording that `K0` holds a completely loaded key (Rule <<KLE-MGR-load-long-field>>).
  ** `KeySealed` (NIK variant only): Boolean, bit 2 of _StateExtension_, set when a sealed source (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-sealed>>) loads `K0`, and cleared on entering _Set_Key_.
     A _StateExtension_ @ _State_ with `KeySealed` set and `HasKey` clear, or set in _Hash_Output_Bits_, _Hash_Verify_ or _Failure_, is not supported by the Machine: an SCC that carries it is invalid Metadata (<<Zkl-ISA-unpriv.adoc#KLE-Metadata-validity>>).
@@ -3502,7 +3502,7 @@ NOTE: The Machine does not check `cshake_block`. With _KeyType_ = 1, a SKID allo
 * *Internal State*: as for <<KLE-SHA-3>>, with the addition of `cshake_block` and `key_block`, and with `L` in place of `out_len`:
  ** `cshake_block`, `key_block`: `b` bits each;
  ** `L`: 32 bits, the output length or bound in bits, or 0 for an unbounded KMACXOF output; in _Hash_Output_ and _Hash_Output_Bits_, the bits still to be emitted, as `out_len` (<<KLE-hash-functions-MACs-XOFs>>); from _Hash_Verify_ on, `tag_len_p`; and
- ** `tag_len_p`, for `KMAC128` and `KMAC256`: the number of bits that every verification compares (Rule <<KLE-MGR-tag-verify>>): a multiple of 8 from 32 to `b`, the lower bound being that of cite:[nist-SP-800-185] {sect}8.4.2, and `b` if _KeyType_ = 1; held in _AuxInfo_, not serialized.
+ ** `tag_len_p`, for `KMAC128` and `KMAC256`: the number of bits that every verification compares (Rule <<KLE-MGR-tag-verify>>): a multiple of 8 from 32 to `b`, the lower bound being that of cite:[nist-SP-800-185] {sect}8.4.2, and `b` if _KeyType_ = 1; held in _MachineParams_, not serialized.
 
 * *Serialized Content*: as for <<KLE-SHA-3>>, with `L` in Position iv in place of `out_len`, and `cshake_block`
   and `key_block` appended, followed by an empty Padding. Explicitly:
@@ -3609,7 +3609,7 @@ Parameters::
 * `k` = 128.
 * Input granularity: 1 bit (`glog` = 0; <<KLE-unified-AEAD>>).
 * Nonce length: 128 bits.
-* `tag_len_p` = a multiple of 8 from 64 to 128, and 128 if _KeyType_ = 1 (Rule <<KLE-MGR-tag-verify>>); held in _AuxInfo_.
+* `tag_len_p` = a multiple of 8 from 64 to 128, and 128 if _KeyType_ = 1 (Rule <<KLE-MGR-tag-verify>>); held in _MachineParams_.
 
 Data Structures::
 
@@ -3624,7 +3624,7 @@ Data Structures::
 |===
 --
 
-* *Internal State*: `key` (128 bits); `state`[0..4] (64 bits each); `last_block_len` (8 bits); `rx_tag` (128 bits); `tag_len_p` from _AuxInfo_.
+* *Internal State*: `key` (128 bits); `state`[0..4] (64 bits each); `last_block_len` (8 bits); `rx_tag` (128 bits); `tag_len_p` from _MachineParams_.
 
 * *Serialized Content*:
 +
@@ -4326,16 +4326,23 @@ The Elliptic Curve Machines use the _StateExtension_ field as follows:
 |   3   | `HasRndNum`     |  A random number has been set. For the EdDSA Machines this bit is `HasHashState` instead (<<KLE-EdDSA>>).
 |===
 
-The Elliptic Curve Machines use the _MachineUse_ field as follows:
+The Elliptic Curve Machines use the _MachineProgress_ and _MachineParams_ fields as follows:
 
-[[KLE-ECC-MachineUse]]
-.MachineUse bits used by the Elliptic Curve Machines
-[cols="^7%,<20%,<73%",width="100%",options="header"]
+[[KLE-ECC-MachineProgress]]
+.MachineProgress and MachineParams bits used by the Elliptic Curve Machines
+[cols="^16%,<16%,<68%",width="100%",options="header"]
 |===
 |  Bits   | Name            | Description
-|  [1:0]  | `OutputType`    |  Determines what _Output_ emits: 0, a _point_, the product of `Generator`, such as a public key; 1, a _signature_, from `Signature`; 2, a _shared secret_, the product of `SecondPt`, which _Point_Mul_ multiplies whenever `HasSecondPt` is set, whether the point was loaded or copied. Points and shared secrets are emitted from `SecondPt`. The value 3 is reserved: a `kl.exec` or `kl.derive` in _Output_ with that value transitions the locker to Error State _Invalid_.
-|  [13:2] | `Progress`      |   Tracks, in an implementation-defined and non-portable unit, the progress of checkpointable operations such as scalar multiplications. Whenever it is non-zero, the SCC must include an ADS (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-long-running-restart>>).
+| _MachineProgress_[1:0] | `msg_pass` | The pass of an EdDSA Machine (<<KLE-EdDSA>>). The other Elliptic Curve Machines do not define these bits.
+| _MachineProgress_[13:2] | `Progress` |   Tracks, in an implementation-defined and non-portable unit, the progress of checkpointable operations such as scalar multiplications. Whenever it is non-zero, the SCC must include an ADS (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-long-running-restart>>).
+| _MachineParams_[7:0] | `block_base` |  The amount, in bytes, that a load or an output has transferred (Rule <<KLE-MGR-load-long-field>>).
+| _MachineParams_[9:8] | `OutputType`    |  Determines what _Output_ emits: 0, a _point_, the product of `Generator`, such as a public key; 1, a _signature_, from `Signature`; 2, a _shared secret_, the product of `SecondPt`, which _Point_Mul_ multiplies whenever `HasSecondPt` is set, whether the point was loaded or copied. Points and shared secrets are emitted from `SecondPt`. The value 3 is reserved: a `kl.exec` or `kl.derive` in _Output_ with that value transitions the locker to Error State _Invalid_.
 |===
+
+`block_base` and `OutputType` are operation state that spills into _MachineParams_, since _MachineProgress_ has no room for them (<<Zkl-ISA-unpriv.adoc#KLE-MachineProgress>>): provisioning and a system-specific import zero them, whatever the PI or the declared MDH holds.
+Entering _Ready_ keeps `OutputType`, except in the sealed variant, which sets it to _point_ when it erases a shared secret (above), and zeroes `block_base`.
+The bits are defined in every State, Error States included, where they keep their last values.
+The EdDSA Machines define the other bits of _MachineParams_ (<<KLE-EdDSA>>).
 
 NOTE: Except in the sealed variant, _Output_ allows the export of a shared secret through `kl.exec`, like any other output.
 Too many protocols process the ECDH shared secret themselves to list them as `kl.derive` destinations, so its `kl.derive` transfers are unrestricted (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-shared-secret>>).
@@ -4352,11 +4359,11 @@ It sets `HasSecondPt`, `HasHash`, resp. `HasSignature` for a converted `SecondPt
 * *Internal State*:
 +
 --
- ** `OutputType`: 2 bits, held in bits [1:0] of the MDH field _MachineUse_.
- ** `Progress`: integer, held in bits [13:2] of the MDH field _MachineUse_ (<<KLE-ECC-MachineUse>>): the
+ ** `OutputType`: 2 bits, held in bits [9:8] of the MDH field _MachineParams_.
+ ** `Progress`: integer, held in bits [13:2] of the MDH field _MachineProgress_ (<<KLE-ECC-MachineProgress>>): the
     implementation-defined progress of a checkpointable operation.
- ** `block_base`: 8 bits, held in bits [15:8] of the MDH field _AuxInfo_. The field _W_ of Rule <<KLE-MGR-load-long-field>>, in bytes, of the “set” and “output”
-    operations; it is public, since the instructions that the transfer issues determine it. Provisioning and a system-specific import zero it, and every `kl.setst` zeroes it; an immediate assignment of _Set_Generator_ or _Set_Scalar_ then sets it to the field size.
+ ** `block_base`: 8 bits, held in bits [7:0] of the MDH field _MachineParams_. The field _W_ of Rule <<KLE-MGR-load-long-field>>, in bytes, of the “set” and “output”
+    operations; it is public, since the instructions that the transfer issues determine it. Provisioning and a system-specific import zero it (<<KLE-ECC-MachineProgress>>), and every `kl.setst` zeroes it; an immediate assignment of _Set_Generator_ or _Set_Scalar_ then sets it to the field size.
     It is distinct from the counters `H.block_base` and `H'.block_base` of the hash instances of <<KLE-EdDSA>>.
  ** `Generator` (X, \{Y}): one or two `b`-bit strings representing the X {and Y} coordinate\{s}.
  ** `SecondPt` (X, \{Y}): one or two `b`-bit strings representing the X {and Y} coordinate\{s}.
@@ -4398,7 +4405,7 @@ Positions i, i.a, v and vi are present only for the values of _MachinePolicy_ gi
 The padding `p1` = (−``vb``) mod 128 ends `Signature` at a 128-bit boundary; it is 112 for ed448 and 0 for the other curves.
 The padding `p3` = (−(1 + (_MachineExtension_ = 0)) {times} ``ub``) mod 128 ends Positions ii to iii at a 128-bit boundary; with _MachineExtension_ = 0 it is 112 for ed448 and 0 for the other curves.
 The final Padding `p6` = (−(``b`` + (_MachinePolicy_ {ne} 0) {times} ``h`` + _MachinePolicy_[0] {times} ``j``)) mod 128 ends `Content1`.
-The transfer counter `block_base` is not serialized: it is held in the MDH (_AuxInfo_[15:8]).
+The transfer counter `block_base` is not serialized: it is held in the MDH (_MachineParams_[7:0]).
 `SCC_ClearLen1` is (_MachinePolicy_ {ne} 0) {times} {lceil}``vb`` / 128{rceil} with _MachineExtension_ {ne} 1, and (_MachinePolicy_ {ne} 0) {times} {lceil}``vb`` / 128{rceil} + {lceil}``ub`` / 128{rceil} with _MachineExtension_ = 1.
 `Signature` holds only a signature loaded for verification, or one that _Sign_Generate_ has completed, or its `R` as <<KLE-EdDSA>> states, or zero.
 
@@ -4600,7 +4607,7 @@ The bits of `Scalar` beyond the key are zero.
   . Every field whose bit is clear is kept. A Form A `kl.setst` sets no bit, and keeps all five fields, except as the sealed variant states (<<KLE-ECC>>).
     A bit whose field does not exist, as bits 3 and 6 with _MachinePolicy_ = 0, has no effect.
 
- ** `Progress`, bits [13:2] of _MachineUse_, is the field _P_ of Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-progress-discard>> for _Point_Mul_,
+ ** `Progress`, bits [13:2] of _MachineProgress_, is the field _P_ of Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-progress-discard>> for _Point_Mul_,
     _Sign_Generate_ and _Sign_Verify_, and, in the EdDSA Machines (<<KLE-EdDSA>>), for a `kl.setst` that enters _Msg_Absorb_ or
     finalizes a pass on leaving it (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-long-running-progress>>).
     Its material is `RndNum`, where the Machine uses it, and the intermediate values that the operation keeps in the ADS;
@@ -4651,7 +4658,7 @@ Those of <<KLE-ECC>>, with the following changes:
     (<<Zkl-ISA-unpriv.adoc#KLE-instruction-restrict>>).
  ** Of the _StateExtension_ bits (<<KLE-ECC-StateExtension>>) only `HasSecondPt` is used: an SCC
     with any of the bits 1 to 3 set is invalid Metadata (<<Zkl-ISA-unpriv.adoc#KLE-Metadata-validity>>).
- ** `OutputType` (<<KLE-ECC-MachineUse>>) is never _signature_: a multiplication of `Generator` outputs a point, the public key, and one of `SecondPt` a shared secret, `K`; both are a single `b`-bit string.
+ ** `OutputType` (<<KLE-ECC-MachineProgress>>) is never _signature_: a multiplication of `Generator` outputs a point, the public key, and one of `SecondPt` a shared secret, `K`; both are a single `b`-bit string.
 
 * *Internal State*: `Generator` and `SecondPt` are each a single `b`-bit string, a _u_-coordinate.
   `SecondPt` holds the peer's public key and, after a scalar multiplication, the public key of the locker
@@ -4756,19 +4763,18 @@ The curve extension alone must provide enough of `H` to hash the fixed-size inpu
 which are a few hundred bytes at most. Absorbing a message of arbitrary length requires
 the general hashing machinery, and so requires `Zklesha2h` or `Zklesha3h`, respectively.
 
-The _AuxInfo_ field of the MDH (<<Zkl-ISA-unpriv.adoc#KLE-MachineUse>>) holds:
+The _MachineParams_ field of the MDH (<<Zkl-ISA-unpriv.adoc#KLE-MachineProgress>>) holds:
 
-* bit 0: the modes that a CC may use, pre-hash mode only if it is 0, and pure mode as well if it is 1;
-* bits [2:1]: `msg_pass` (see the State Machine below);
-* bits [7:3]: reserved;
-* bits [15:8]: `block_base` (<<KLE-ECC>>).
+* bits [7:0]: `block_base` (<<KLE-ECC-MachineProgress>>);
+* bits [9:8]: `OutputType` (<<KLE-ECC-MachineProgress>>);
+* bit 10: the modes that a CC may use, pre-hash mode only if it is 0, and pure mode as well if it is 1;
+* bits [15:11]: reserved.
 
-At provisioning and at import, bit 0 = 1 on an implementation that does not offer pure mode for the curve, and a non-zero reserved bit, are unsupported Metadata and raise a KLE unsupported-Metadata exception (<<Zkl-ISA-unpriv.adoc#KLE-Metadata-validity>>).
+At provisioning and at import, bit 10 = 1 on an implementation that does not offer pure mode for the curve, and a non-zero reserved bit, are unsupported Metadata and raise a KLE unsupported-Metadata exception (<<Zkl-ISA-unpriv.adoc#KLE-Metadata-validity>>).
 This allows an M-mode handler to emulate pure mode where the hardware does not offer it
 (<<Zkl-ISA-unpriv.adoc#KLE-error-architecture>>); a handler that cannot resolve the exception, including for a reserved value,
 transitions the locker to Error State _Unsupported_.
-Provisioning keeps bit 0 of the PI, and a transition to _Ready_ leaves it unchanged.
-Provisioning ignores and zeroes bits [2:1] of the PI, and entering State _Ready_ zeroes them.
+Bit 10 is a parameter: provisioning keeps it from the PI, and no operation changes it (<<Zkl-ISA-unpriv.adoc#KLE-MachineProgress>>).
 An SCC whose _State_ is not an Error State is invalid Metadata if `msg_pass` is 1 outside _Msg_Absorb_,
 2 outside _Sign_Generate_, or 3 outside _Msg_Absorb_, _Sign_Verify_, _Success_ and _Failure_.
 --
@@ -4781,7 +4787,7 @@ In addition to the fields of <<KLE-ECC>>:
 * `ctx`: 255 bytes, and `ctxlen`: 8 bits, the context string of cite:[RFC8032]. It is
   optional for ed25519 and mandatory, though possibly empty, for ed448. Both are zero
   upon provisioning and upon entering State _Ready_, and are set in State _Set_Ctx_.
-* `msg_pass`: 2 bits, held in bits [2:1] of _AuxInfo_. In State _Msg_Absorb_ it identifies the open pass: 0 for signing
+* `msg_pass`: 2 bits, held in bits [1:0] of _MachineProgress_ (<<KLE-ECC-MachineProgress>>). In State _Msg_Absorb_ it identifies the open pass: 0 for signing
   pass 1, 1 for signing pass 2, and 3 for the verification pass. In any other State it is 0, 2 once signing pass 2 has
   completed, or 3 once the verification pass has completed; the value 1 that leaving signing pass 1 sets is held only until
   the next entry condition is checked.
@@ -4900,7 +4906,7 @@ State Machine::
 ** Entering _Msg_Absorb_ (pure mode only) is done by a Form B `kl.setst` whose `Xs` selects the pass:
 +
 --
-. The `kl.setst` requires bit 0 of _AuxInfo_ to be 1 (Rule <<KLE-MGR-policy-gate>>).
+. The `kl.setst` requires bit 10 of _MachineParams_ to be 1 (Rule <<KLE-MGR-policy-gate>>).
 . `Xs` is not the `max_len` of <<KLE-process-VLI>>, which is 0.
 . Each pass has its own entry conditions (Rule <<KLE-MGR-policy-gate>>) and entry operations:
 .. `Xs` = 0, *signing pass 1*:
@@ -4961,6 +4967,7 @@ signing pass 2, `H'` may then hold a partial block, which is architected (Positi
 +
 Leaving it for _Ready_ abandons the pass without finalizing it: no hash is completed and no binding check is made.
 A `kl.setst` that enters _Msg_Absorb_, or leaves it for _Sign_Generate_ or _Sign_Verify_, is checkpointable (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-long-running-preemption>>).
+Its finalization and entry operations, those on `msg_pass`, `block_base` and the flags included, and the effects of abandoning a load, take effect at its completion (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-long-running-progress>>): a halt leaves them as they were, so that `msg_pass` keeps a value valid in the source State.
 
 ** In State _Sign_Generate_, a single Form D `kl.exec` completes the signature per cite:[RFC8032] {sect}5.1.6, resp. {sect}5.2.6:
 +
@@ -5068,7 +5075,7 @@ Data Structures::
 
 `encapsk`, `decapsk`, resp. `sharedkey` correspond to `ek`, `dk`, resp. `K` in cite:[nist-fips-203].
 
-In the States that load a long field (_encapsk_Input_, _decapsk_Input_ and _ciphertext_Input_) or emit one (_encapsk_Output_ and _ciphertext_Output_), _MachineUse_ records the number of bytes transferred so far.
+In the States that load a long field (_encapsk_Input_, _decapsk_Input_ and _ciphertext_Input_) or emit one (_encapsk_Output_ and _ciphertext_Output_), _MachineProgress_ records the number of bytes transferred so far.
 It is the transfer counter _W_ of Rule <<KLE-MGR-load-long-field>>, which the ECC Machines keep in `block_base` instead (<<KLE-ECC>>).
 --
 
@@ -5113,7 +5120,7 @@ The procedures implemented by ML-KEM are taken directly from cite:[nist-fips-203
 Following cite:[nist-fips-203] Appendix B, the loop of `SampleNTT` (Algorithm 7) iterates an indeterminate number of times.
 An implementation bounds it by an implementation-defined limit of at least the value given in Table 4 of that standard.
 The execution time need not be independent of the number of iterations (<<Zkl-ISA-unpriv.adoc#KLE-SCProtection-field>>).
-If the limit is reached, the operation ends in _Failure_, without output: its intermediate values and the values drawn for it are destroyed, and _MachineUse_ is zeroed.
+If the limit is reached, the operation ends in _Failure_, without output: its intermediate values and the values drawn for it are destroyed, and _MachineProgress_ is zeroed.
 
 NOTE: cite:[nist-fips-203] Appendix B recommends not bounding the loop; KLE requires a bound, as for <<KLE-PQC-ML-DSA>>, so that every operation ends in bounded time.
 --
@@ -5161,10 +5168,10 @@ ML-KEM Machines define the following States:
 ** Provisioning:
   . clears `decapsk` (and with it `encapsk`), `ciphertext` and `sharedkey`;
   . clears `HasEncapsk`, `HasDecapsk`, `HasCiphertext` and `HasSharedKey`;
-  . zeroes _MachineUse_.
+  . zeroes _MachineProgress_.
 
 ** Entering _Ready_:
-  . zeroes `sharedkey` and _MachineUse_;
+  . zeroes `sharedkey` and _MachineProgress_;
   . keeps `decapsk` (and with it `encapsk`), `ciphertext`, `HasEncapsk`, `HasDecapsk` and `HasCiphertext`.
 
 ** Leaving:
@@ -5180,7 +5187,7 @@ ML-KEM Machines define the following States:
 
 ** No `kl.setst` of this Machine takes an auxiliary parameter.
 
-** Every `kl.setst` zeroes _MachineUse_.
+** Every `kl.setst` zeroes _MachineProgress_.
 
 ** The input checks of cite:[nist-fips-203] {sect}7.2 and {sect}7.3 are performed when a field is written
    (Rule <<KLE-MGR-check-on-write>>):
@@ -5219,7 +5226,7 @@ does not decapsulate correctly still yields the `z`-derived shared key, and the 
 _sharedkey_Output_.
 
 ** In States _GenerateKeyPair_, _Encapsulate_ and _Decapsulate_ the operation is checkpointable:
-  . _MachineUse_ is the field _P_ of Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-progress-discard>>, and, when it is non-zero, the interrupted
+  . _MachineProgress_ is the field _P_ of Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-progress-discard>>, and, when it is non-zero, the interrupted
     operation is resumed as per that Rule;
   . its random values and intermediate values are kept in the ADS
     (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-long-running-progress>>);
@@ -5259,7 +5266,7 @@ _sharedkey_Output_.
     `z`, sets `HasSharedKey`, and the state machine transitions to _sharedkey_Output_;
   . nothing but the value of `sharedkey` may depend on which of the two keys it placed:
   .. not the execution time;
-  .. not any field of the locker, _MachineUse_ included;
+  .. not any field of the locker, _MachineProgress_ included;
   .. not the _AuxDataLen_ of an SCC exported while the operation is under way;
   . the _SCProtection_ mask of the locker (<<Zkl-ISA-unpriv.adoc#KLE-SCProtection-field>>) governs the other physical
     leakage of the operation.
@@ -5273,12 +5280,12 @@ ML-KEM is IND-CCA2 secure under that interface.
 
 ** In States _encapsk_Input_, _decapsk_Input_ and _ciphertext_Input_, Form B `kl.exec` instructions load `encapsk`,
    `decapsk` and `ciphertext`:
-  . following Rule <<KLE-MGR-load-long-field>>, with the progress recorded in _MachineUse_;
+  . following Rule <<KLE-MGR-load-long-field>>, with the progress recorded in _MachineProgress_;
   . the parameter set and the State fix the size of each field (<<KLE-ML-KEM-sizes>>).
 
 ** In States _encapsk_Output_ and _ciphertext_Output_:
   . Form C `kl.exec` instructions emit `encapsk` and `ciphertext`, following Rule <<KLE-MGR-load-long-field>>, with the
-    progress recorded in _MachineUse_;
+    progress recorded in _MachineProgress_;
   . entering _encapsk_Output_ requires `HasEncapsk`, and entering _ciphertext_Output_ requires `HasCiphertext`
     (Rule <<KLE-MGR-policy-gate>>).
 
@@ -5332,7 +5339,7 @@ are not performed. Consequently the Machine never receives the message or the co
 Message hashing and domain formatting (cite:[nist-fips-204] {sect}5) are structured as follows, with `ctx` a context string of at most 255 bytes, chosen by the protocol, `|ctx|` its length in bytes, and `OID(PH)` the DER encoding of the object identifier of `PH` (cite:[nist-fips-204] {sect}5.4):
 
 * *Pure ML-DSA:* The caller formats the domain-separated message string `M' = 0x00 {vvert} bin(|ctx|, 8) {vvert} ctx {vvert} M` and computes the 64-byte message representative `mu = SHAKE256(tr {vvert} M', 64)`, which is supplied to the KLE unit via State _mu_Input_.
-* *HashML-DSA (Pre-Hash):* The caller pre-hashes message `M` with the hash function `PH` specified in the _AuxInfo_ field of the MDH, constructs `M' = 0x01 {vvert} bin(|ctx|, 8) {vvert} ctx {vvert} OID(PH) {vvert} PH(M)`, and computes `mu = SHAKE256(tr {vvert} M', 64)` to be loaded into State _mu_Input_.
+* *HashML-DSA (Pre-Hash):* The caller pre-hashes message `M` with the hash function `PH` specified in the _MachineParams_ field of the MDH, constructs `M' = 0x01 {vvert} bin(|ctx|, 8) {vvert} ctx {vvert} OID(PH) {vvert} PH(M)`, and computes `mu = SHAKE256(tr {vvert} M', 64)` to be loaded into State _mu_Input_.
 For FIPS conformance, cite:[nist-fips-204] ({sect}5.4 and {sect}5.4.1) requires `PH(M)` to be computed within a FIPS 140-validated cryptographic module.
 That module may be the KLE unit itself, if the unit is FIPS 140-validated.
 * *Public Key Hash (`tr`):* `tr = SHAKE256(pubkey, 64)`. It is embedded in `privkey` (cite:[nist-fips-204] Algorithm 24), where `ML-DSA.KeyGen` places it; the caller computes it from the public key.
@@ -5341,14 +5348,14 @@ That module may be the KLE unit itself, if the unit is FIPS 140-validated.
 ====
 *The caller's duties in forming μ.*
 The message representative μ and the string `M'` are formed as stated above, following cite:[nist-fips-204] {sect}5.2 to 5.4 and Algorithms 2 to 5, 7 and 8,
-with `PH` the function that _AuxInfo_ records.
+with `PH` the function that _MachineParams_ records.
 The caller is expected to:
 
 . obtain the public key `pk` of the CC: the key it loaded in State _pubkey_Input_ or, for a CC that holds a private key, the key
   emitted in State _pubkey_Output_ after _GenerateKeyPair_ or _compute_pubKey_, or a copy of it from an authenticated source,
   such as a certificate;
 . compute `tr` from `pk` once, and keep it with the CC;
-. for each message, choose the mode that _AuxInfo_ selects (pure if _AuxInfo_ = 0), form `M'` with the context string that the
+. for each message, choose the mode that _MachineParams_ selects (pure if _MachineParams_ = 0), form `M'` with the context string that the
   protocol prescribes, compute μ, and load it in State _mu_Input_, before entering _Sign_Generate_ or _Sign_Verify_;
 . use, when verifying, the same `ctx` and mode as the signer; and
 . compute `PH(M)` for HashML-DSA within a cryptographic module of the required validation level (see above).
@@ -5363,16 +5370,16 @@ Data Structures::
 * The *Provisioning Input* consists only of the MDH.
 * _MachinePolicy_[0] gates signature generation and _MachinePolicy_[1] signature verification, with their Gated States (Rule <<KLE-MGR-policy-gate>>).
 
-* The _AuxInfo_ field is zero for pure `ML-DSA`. For `HashML-DSA` it records the pre-hash function
+* The _MachineParams_ field is zero for pure `ML-DSA`. For `HashML-DSA` it records the pre-hash function
 `PH`, in the format of bits [15:0] of the MDH (_Machine_, _MachinePolicy_ and _MachineExtension_),
 which the caller chooses among the hash functions and XOFs that cite:[nist-fips-204] {sect}5.4 admits for the parameter set.
-The Machine never reads _AuxInfo_: it neither computes `PH` nor checks or enforces its use.
+The Machine never reads _MachineParams_: it neither computes `PH` nor checks or enforces its use.
 It keeps the field unchanged, also through provisioning and transitions to _Ready_, so that the MDH, in the clear, informs the recipients of the CC,
 which need not implement `PH`. The caller always computes μ with SHAKE256, whatever `PH` is (cite:[nist-fips-204] Algorithm 7).
 
 * *Internal State*:
 
-** _MachineUse_, in the MDH, is the transfer counter _W_ of Rule <<KLE-MGR-load-long-field>>, in bytes, in the States that load or emit a long field.
+** _MachineProgress_, in the MDH, is the transfer counter _W_ of Rule <<KLE-MGR-load-long-field>>, in bytes, in the States that load or emit a long field.
   In States _GenerateKeyPair_, _compute_pubKey_, _Sign_Generate_ and _Sign_Verify_, it is the field _P_ of
   Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-progress-discard>> for their checkpointable operations, and encodes their progress in an implementation-defined way.
 ** `HasPrivKey`, `HasPubKey`: Booleans, recording whether `privkey`, resp. `pubkey`, holds
@@ -5440,7 +5447,7 @@ Following cite:[nist-fips-204] Appendix C, the loops of `ML-DSA.Sign_internal`, 
 An implementation bounds each by an implementation-defined limit of at least the value given in Table 3 of that standard.
 The execution time need not be independent of the number of iterations (<<Zkl-ISA-unpriv.adoc#KLE-SCProtection-field>>).
 If a limit is reached, the operation ends in _Failure_, without output: its intermediate values and the values drawn
-for it, `xi` and `rnd` included, are destroyed, and _MachineUse_ is zeroed.
+for it, `xi` and `rnd` included, are destroyed, and _MachineProgress_ is zeroed.
 
 NOTE: cite:[nist-fips-204] Appendix C recommends not bounding these loops; KLE requires the bound, so that every
 operation ends in bounded time, and the limits of Table 3 are reached by a correct execution with negligible
@@ -5487,19 +5494,19 @@ ML-DSA Machines define:
 
 ** Provisioning:
   . clears `privkey` and `pubkey`, and clears `HasPrivKey` and `HasPubKey`;
-  . zeroes _MachineUse_;
+  . zeroes _MachineProgress_;
   . leaves the locker in _Ready_.
 
 ** Entering _Ready_:
-  . clears `signature`, `mu`, `rnd` and `HasMu`, and zeroes _MachineUse_;
+  . clears `signature`, `mu`, `rnd` and `HasMu`, and zeroes _MachineProgress_;
   . keeps `privkey`, `pubkey`, `HasPrivKey` and `HasPubKey`.
 
-** Every `kl.setst` zeroes _MachineUse_.
+** Every `kl.setst` zeroes _MachineProgress_.
 
 ** In State _GenerateKeyPair_, a Form D `kl.exec` generates a new key pair with `ML-DSA.KeyGen` of
    cite:[nist-fips-204] (Algorithm 1), from a seed `xi` drawn from the RBG (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-rbg-failure>>):
   . the key pair replaces `privkey` (which embeds `tr`) and `pubkey`, and `HasPrivKey` and `HasPubKey` are set;
-  . the state machine transitions to _pubkey_Output_, with _MachineUse_ zeroed; leaving it keeps the key pair.
+  . the state machine transitions to _pubkey_Output_, with _MachineProgress_ zeroed; leaving it keeps the key pair.
 
 ** Loading `privkey`, and system-specific imports:
   . entering _privkey_Input_ clears `HasPrivKey` and `HasPubKey` and erases `pubkey`;
@@ -5516,7 +5523,7 @@ ML-DSA Machines define:
 
 ** In States _privkey_Input_, _pubkey_Input_, _mu_Input_ and _Sign_Input_, Form B `kl.exec` instructions load `privkey`,
    `pubkey`, `mu` and `signature`, respectively, following Rule <<KLE-MGR-load-long-field>>, with the progress recorded in
-   _MachineUse_, in bytes.
+   _MachineProgress_, in bytes.
 
 ** The checks of the loaded fields:
   . a `privkey` with a coefficient of `s1` or `s2` outside [−{eta}, {eta}] (cite:[nist-fips-204] Algorithm 25) is a
@@ -5547,13 +5554,13 @@ ML-DSA Machines define:
 
 ** In State _Sign_Generate_, a Form D `kl.exec` signs with `ML-DSA.Sign_internal` of cite:[nist-fips-204]
    (Algorithm 7):
-  . the operation is checkpointable, and _MachineUse_ is its field _P_ (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-progress-discard>>);
-  . _MachineUse_ reveals at most the halt point and the number of completed iterations of the signing loop; the response and
-    the failed check of a rejected iteration must not be observable, through _MachineUse_ or otherwise, nor its challenge
+  . the operation is checkpointable, and _MachineProgress_ is its field _P_ (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-progress-discard>>);
+  . _MachineProgress_ reveals at most the halt point and the number of completed iterations of the signing loop; the response and
+    the failed check of a rejected iteration must not be observable, through _MachineProgress_ or otherwise, nor its challenge
     beyond what the number of iterations of `SampleInBall` reveals;
-  . if _MachineUse_ is zero, the operation starts, with `rnd` drawn from an approved RBG
+  . if _MachineProgress_ is zero, the operation starts, with `rnd` drawn from an approved RBG
     (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-rbg-failure>>) if `Hedged` is set, and `rnd` = `zeros(256)` otherwise;
-  . if _MachineUse_ is non-zero, the interrupted operation is resumed with the `rnd` held
+  . if _MachineProgress_ is non-zero, the interrupted operation is resumed with the `rnd` held
     (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-progress-discard>>);
   . on completion, the output of `ML-DSA.Sign_internal` is written in `signature`, and the locker
     transitions to _Sign_Output_.
@@ -5568,7 +5575,7 @@ ML-DSA Machines define:
   .. zero, if there is none or if the last load was left incomplete.
 
 ** In _pubkey_Output_ and _Sign_Output_:
-  . Form C `kl.exec` instructions emit `pubkey`, resp. `signature`, recording the progress in _MachineUse_, in bytes, and
+  . Form C `kl.exec` instructions emit `pubkey`, resp. `signature`, recording the progress in _MachineProgress_, in bytes, and
     end in _Success_ (Rule <<KLE-MGR-load-long-field>>);
   . entering _pubkey_Output_ requires `HasPubKey` (Rule <<KLE-MGR-policy-gate>>).
 

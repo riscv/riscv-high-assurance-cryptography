@@ -12,7 +12,7 @@ Interface (all Machines):
   m.derive_dest(keybytes)  kl.derive into the key field; m.rstr(mask) narrows MachinePolicy.
   policy= defaults to 3, and to 2 for GCM_IV and OCB_NONCE, which admit no other value (MR1).
   tag_len_p= (GCM, GCM_IV, CMAC) defaults to the full tag length (MR12); a value not admitted gives INV.
-Any rule violation sets m.st = INV; every later instruction keeps it there (content cleared, GR15).
+Any rule violation sets m.st = INV; every later instruction keeps it there (content cleared, R37).
 """
 from common import *
 
@@ -72,9 +72,9 @@ class Base:
             cur = self.st
             if st == READY:
                 need(form == 'A'); self.st = READY; self._ready(); return
-            need(cur not in (SUCCESS, FAILURE))                      # GR19.3
-            need(st in self.TRANS.get(cur, ()) or st == cur and cur in self.SAMEOK)   # GR13.5/22/24
-            need(self._formok(self.SETF.get(st), form, xs, inp))     # GR19.1
+            need(cur not in (SUCCESS, FAILURE))                      # R18.3
+            need(st in self.TRANS.get(cur, ()) or st == cur and cur in self.SAMEOK)   # R13.5/22/24
+            need(self._formok(self.SETF.get(st), form, xs, inp))     # R18.1
             if st in self.GATE: need(self.policy >> self.GATE[st] & 1)
             if st != cur: self._leave(cur, st)
             self.st = st
@@ -90,7 +90,7 @@ class Base:
             if self.zklio and form == 'D': form = self._expform(self.st)   # KLIOBUF substitution of the native Form
             if self.st in self.GATE: need(self.policy >> self.GATE[self.st] & 1)   # MR1 at issue
             need(form == self._expform(self.st))
-            if kllen is not None and klstart * 8 >= kllen and not self._noexec(self.st): return 0   # GR18 item 1: empty window
+            if kllen is not None and klstart * 8 >= kllen and not self._noexec(self.st): return 0   # R17 item 1: empty window
             out = self._exec(self.st, inp, kllen, klstart, halt_at)
             return out & mask(kllen) if kllen is not None else out
         except Inv:
@@ -104,7 +104,7 @@ class Base:
     def _multi(self, inp, kllen, klstart, halt_at, fn):
         b = self.B
         need(kllen is not None and kllen % b == 0)      # MR6 granularity
-        need(klstart * 8 % b == 0)                                    # GR18 item 3
+        need(klstart * 8 % b == 0)                                    # R17 item 3
         out = 0; self.out_partial = 0
         for i in range(klstart * 8 // b, kllen // b):
             if halt_at is not None and i * b == 8 * halt_at and i * b > 8 * klstart:
@@ -259,7 +259,7 @@ class GCM(Base):
     @classmethod
     def from_sc(cls, st, sc, keybytes=16, policy=None, cipher='AES128', tag_len_p=None):
         m = cls._blank(keybytes, policy, cipher)
-        tlp = max(m.tlps()) if tag_len_p is None else tag_len_p      # AuxInfo of the MDH
+        tlp = max(m.tlps()) if tag_len_p is None else tag_len_p      # MachineParams of the MDH
         if cls.IV: (k, j, tag, lbl, tl), sctr = cls.unpack(sc, (8 * keybytes, 128, 128, 16, 16)), 1
         else: k, j, tag, sctr, lbl, tl = cls.unpack(sc, (8 * keybytes, 128, 128, 32, 16, 16))
         m.key = v2b(k, keybytes); m.auth = m.E(0)
@@ -469,7 +469,7 @@ class OCB(Base):
     def export(self):
         return self.pack((b2v(self.key), 8 * len(self.key)), (self.nonce, 120), (self.nonce_len, 7), (0, 1),
                          (self.offset, 128), (self.hash_A, 128), (self.csum, 128),
-                         (self.index, 49), (0, 2), (self.lbl, 7))   # tag_len is tag_len_p, from AuxInfo
+                         (self.index, 49), (0, 2), (self.lbl, 7))   # tag_len is tag_len_p, from MachineParams
     @classmethod
     def from_sc(cls, st, sc, keybytes=16, policy=None):
         m = cls._blank(keybytes, policy)
@@ -557,7 +557,7 @@ class CMAC(Base):
     @classmethod
     def from_sc(cls, st, sc, keybytes=16, policy=None, cipher='AES128', tag_len_p=None):
         m = cls._blank(keybytes, policy, cipher)
-        tlp = max(m.tlps()) if tag_len_p is None else tag_len_p      # AuxInfo of the MDH
+        tlp = max(m.tlps()) if tag_len_p is None else tag_len_p      # MachineParams of the MDH
         k, h, lb, a, al = cls.unpack(sc, (8 * keybytes, m.B, 32, 1, 1))
         m.key = v2b(k, keybytes); m.st, m.hash, m.lbl, m.any, m.all, m.tag_len_p = st, h, lb, bool(a), bool(al), tlp
         if tlp not in m.tlps(): m._fail()                             # MR12

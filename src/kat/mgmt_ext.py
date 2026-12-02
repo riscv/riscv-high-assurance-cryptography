@@ -55,7 +55,7 @@ class KLE2(KLE):
     def setks(s, v): s._pre1(); s.start = v
     def _iob(s):
         s._pre1()
-        if not s.zklio: raise IllegalInstruction('GR1: Zklio')
+        if not s.zklio: raise IllegalInstruction('R2: Zklio')
     def getbl(s): s._iob(); return s.kliobuflen
     def getbt(s): s._iob(); return s.kliobuftop
     def setbl(s, v): s._iob(); s.w_kliobuflen(v)
@@ -160,14 +160,14 @@ class KLE2(KLE):
         if nm is None or not sc_includes(mdh_get(m, 'SCProtection'), ent.get('minprot', 0)): s.err(k, SE_PRIV_VIOLATION); return
         l.mdh = nm; l.skid = skid; l.content = ent['key']
     def _sysfmt_complete(s, k):
-        """Toy GR51: S = tag(8) || payload; payload[:c1] is the key."""
+        """Toy R47: S = tag(8) || payload; payload[:c1] is the key."""
         l = s.L[k]; im = bytes(s.img(k)); m = l.mdh; c1 = CONTENT[mdh_get(m, 'Machine')]
         pay = int.from_bytes(im[8:], 'little')
         if int.from_bytes(im[:8], 'little') != toy_tag(pay): s.err(k, SE_MGMT_AUTH); return
         if not sc_includes(mdh_get(m, 'SCProtection'), s.fmt_min_prot): s.err(k, SE_PRIV_VIOLATION); return
         l.content = int.from_bytes(im[8:8 + c1], 'little')
         for n in ('Version', 'AuxDataLen'): m = mdh_put(m, n, 0)
-        m = mdh_put(mdh_put(m, 'State', 1), 'AuxInfo', 0)
+        m = mdh_put(mdh_put(mdh_put(m, 'State', 1), 'MachineProgress', 0), 'MachineParams', 0)   # no parameters in the toy Machines
         l.mdh = m; l.img = None
     def size(s, kd=0, r=0, form='A', md=0):
         s._pre1()
@@ -244,8 +244,8 @@ class KLE2(KLE):
         s.check_lockers(s.nl)
         if s.nl != NONE and xl: raise IllegalInstruction('Xl != 0 with a locker')
         if s.nl == NONE: return
-        s._off(s.nl)                                       # GR12 item 6 precedes item 8
-        md = s.md(s.nl)                                    # item 8: only if an access is performed (GR41)
+        s._off(s.nl)                                       # R33 item 6 precedes item 8
+        md = s.md(s.nl)                                    # item 8: only if an access is performed (R28)
         if mdh_get(md, 'State') != 0 and s.start < size_of(md) - 16 and addr % 16:
             raise Trap('store_misaligned' if store else 'load_misaligned')
     def load(s, mem, addr, xl=0):
@@ -280,10 +280,10 @@ class KLE2(KLE):
             if store: mem.b[addr + j] = s.iobuf[j]
             else: s.iobuf[j] = mem.b[addr + j]
         s.start = 0
-    # ---- kl.exec with transfer window (GR10-16, GR13.5, GR18)
+    # ---- kl.exec with transfer window (R6-16, R13.5, R17)
     def execw(s, kd=0, r=0, form='A', data=None, halt_after=None):
         res = s._execw(kd, r, form, data, halt_after)
-        if res in ('invalid', 'inert') or (isinstance(res, bytes) and False):   # GR14: zero the unwritten output window
+        if res in ('invalid', 'inert') or (isinstance(res, bytes) and False):   # R36: zero the unwritten output window
             if form == 'D' and s.zklio and s.kliobuflen: s.iobuf[s.start:s.kliobuftop] = bytes(max(s.kliobuftop - s.start, 0))
             s.vout = bytes(len(data)) if data is not None else None
         return res
@@ -296,15 +296,15 @@ class KLE2(KLE):
         m = s.md(k)
         if s.config(m): raise Trap('privilege_violation')
         subst = form == 'D'
-        if subst and s.zklio and s.kliobuflen == 0: raise IllegalInstruction('GR13.5 item 1')
+        if subst and s.zklio and s.kliobuflen == 0: raise IllegalInstruction('R13.5 item 1')
         if not s.usage_gate(k): return 'expired'
         if mdh_get(m, 'State') != 2 or not s.machine_admits(k, None) or form not in ('A', 'D') or (subst and not s.zklio):
             s.err(k, SE_INVALID); return 'invalid'
         win = bytearray(s.iobuf[:s.kliobuftop]) if subst else bytearray(data)
         n = len(win)
-        if s.start >= n: s.start = 0; return bytes(0) if subst else bytes(n)                                   # GR18 item 1
-        if n % 16: s.err(k, SE_INVALID); return 'invalid'   # GR10.2, GR18 item 2
-        if s.start % 16: s.err(k, SE_INVALID); return 'invalid'                                                  # GR18 item 3
+        if s.start >= n: s.start = 0; return bytes(0) if subst else bytes(n)                                   # R17 item 1
+        if n % 16: s.err(k, SE_INVALID); return 'invalid'   # R17, R17 item 2
+        if s.start % 16: s.err(k, SE_INVALID); return 'invalid'                                                  # R17 item 3
         key = v2b(s.L[k].content, 16); out = bytearray(win); blocks = 0; j = s.start
         while j < n:
             if halt_after is not None and blocks == halt_after:
@@ -322,18 +322,18 @@ class KLE2(KLE):
         if r != 'ok': return r
         l = s.L[kd]; ok = v2b(l.content, 16) == bytes(tag)
         l.mdh = mdh_put(l.mdh, 'State', 54 if ok else 55); return mdh_get(l.mdh, 'State')
-    # ---- checkpointable operation (GR36-58): M_SIG State 3
+    # ---- checkpointable operation (R24-58): M_SIG State 3
     def lr(s, kd=0, budget=2):
         r = s.usage(kd, 0, None)
         if r != 'ok' or mdh_get(s.md(kd), 'State') != 3 or mdh_get(s.md(kd), 'Machine') != M_SIG: return r
         l = s.L[kd]; l.steps = getattr(l, 'steps', 0) + budget
-        if l.steps >= LR_STEPS: l.steps = 0; l.mdh = mdh_put(l.mdh, 'MachineUse', 0); return 'done'
-        l.mdh = mdh_put(l.mdh, 'MachineUse', l.steps); return 'halted'
+        if l.steps >= LR_STEPS: l.steps = 0; l.mdh = mdh_put(l.mdh, 'MachineProgress', 0); return 'done'
+        l.mdh = mdh_put(l.mdh, 'MachineProgress', l.steps); return 'halted'
     def usage(s, kd, r, target):
         res = KLE.usage(s, kd, r, target)
         if res == 'ok' and target is not None:
             l = s.L[s.tgt(kd, r)]; l.steps = 0
-            if mdh_get(l.mdh, 'Machine') == M_SIG: l.mdh = mdh_put(l.mdh, 'MachineUse', 0)
+            if mdh_get(l.mdh, 'Machine') == M_SIG: l.mdh = mdh_put(l.mdh, 'MachineProgress', 0)
         return res
     def clearads(s, kd, r=0, form='A'):
         KLE.clearads(s, kd, r, form)
@@ -343,15 +343,15 @@ class KLE2(KLE):
         KLE.clone(s, d, src)
         d, src = (s.nl if d == 'NL' else d), (s.nl if src == 'NL' else src)
         if d != src and d != NONE and mdh_get(s.md(d), 'Machine') == M_SIG and mdh_get(s.md(d), 'State') in (2, 3):
-            s.L[d].steps = 0; s.L[d].mdh = mdh_put(s.md(d), 'MachineUse', 0)
-    # ---- kl.derive (GR27-GR31.2)
+            s.L[d].steps = 0; s.L[d].mdh = mdh_put(s.md(d), 'MachineProgress', 0)
+    # ---- kl.derive (R8-R12.2)
     def derive(s, d, src, length):
         d, src = s._two(d, src)
         if d == src and d != NONE: raise IllegalInstruction('same locker')
         if d == NONE or src == NONE: return 'inert'
         ms, md_ = s.md(src), s.md(d)
         if mdh_get(ms, 'State') == 0 or mdh_get(md_, 'State') == 0: return 'inert'
-        for k in (src, d):                                    # GR27: State class, source first
+        for k in (src, d):                                    # R8: State class, source first
             if s.config(s.md(k)): raise Trap('privilege_violation')
         for k in (src, d):
             if not (mdh_get(s.md(k), 'UsagePolicy') >> s.mode & 1): raise Trap('privilege_violation')
@@ -361,7 +361,7 @@ class KLE2(KLE):
                 if min(max(s.clock, 0), mask(20)) >= mdh_get(s.md(k), 'ExpirationDate'): s.err(k, SE_EXPIRED); return 'expired'
         sm, dm = mdh_get(ms, 'Machine'), mdh_get(md_, 'Machine')
         sst, dst = mdh_get(ms, 'State'), mdh_get(md_, 'State')
-        if s.start != 0: s.err(d, SE_INVALID); return 'invalid'   # GR29 1: klstart = 0
+        if s.start != 0: s.err(d, SE_INVALID); return 'invalid'   # R9 1: klstart = 0
         # 2: source endpoint
         if not (sst == 2 and sm in (M_KEM, M_ENC)) or mdh_get(ms, 'KeyType') == 1 and False:
             s.err(src, SE_INVALID); return 'invalid'
@@ -369,9 +369,9 @@ class KLE2(KLE):
         keyf = dst == 1 and dm in (M_ENC, M_KEY, M_KEY32) and mdh_get(md_, 'KeyType') != 1
         hin = dst == 2 and dm == M_HASH
         if not (keyf or hin): s.err(d, SE_INVALID); return 'invalid'
-        # 4: admitted pair (GR31.1 secret -> key field or hash input, restricted; GR31.2 cipher output -> key field, unrestricted)
-        sealed = sm == M_KEM and mdh_get(ms, 'MachineExtension') == 1      # toy sealed variant (GR31.3)
-        if sm == M_ENC and not keyf or sealed and dm == M_ENC:            # GR31.3: M_ENC's output is a source, as keystream's
+        # 4: admitted pair (R12.1 secret -> key field or hash input, restricted; R12.2 cipher output -> key field, unrestricted)
+        sealed = sm == M_KEM and mdh_get(ms, 'MachineExtension') == 1      # toy sealed variant (R12.3)
+        if sm == M_ENC and not keyf or sealed and dm == M_ENC:            # R12.3: M_ENC's output is a source, as keystream's
             s.err(d, SE_INVALID); s.err(src, SE_INVALID); return 'invalid'
         restricted = sm == M_KEM
         dl = CONTENT[dm] if keyf else None
@@ -383,7 +383,7 @@ class KLE2(KLE):
         if hin and sm == M_KEM and length != CONTENT[M_KEM]: s.err(d, SE_INVALID); return 'invalid'
         # 7: source supplies the bytes: both toy sources supply any length; a sealed one moves >= 16 bytes
         if sealed and eff < 16: s.err(src, SE_INVALID); return 'invalid'
-        if restricted and eff:                                # GR30
+        if restricted and eff:                                # R10
             if not sc_includes(mdh_get(md_, 'SCProtection'), mdh_get(ms, 'SCProtection')) or transparent_leak(md_, ms): s.err(d, SE_PRIV_VIOLATION); return 'pv'
             nm = narrow(md_, ms)
             if nm is None: s.err(d, SE_PRIV_VIOLATION); return 'pv'
@@ -395,7 +395,7 @@ class KLE2(KLE):
         else: s.L[d].content = int.from_bytes(val, 'little')
         if sealed and hin: md_ = mdh_put(md_, 'StateExtension', mdh_get(md_, 'StateExtension') | 2)   # Sealed
         s.L[d].mdh = md_
-        if sm == M_KEM and eff:                               # GR28: a field is the source of one kl.derive; sharedkey_Output -> Ready
+        if sm == M_KEM and eff:                               # R11: a field is the source of one kl.derive; sharedkey_Output -> Ready
             s.L[src].mdh = mdh_put(s.md(src), 'State', 1); s.L[src].content = 0
         return 'ok'
     # ---- reset (<<KLE-out-of-reset-unpriv>>)
@@ -430,8 +430,8 @@ def decode(w, xlen=64):
             if rd not in ok: raise IllegalInstruction('reserved rd')
             a, b = ok[rd]
             if (a is not None and rs1 != a) or (b is not None and rs2 != b): raise IllegalInstruction('reserved rs')
-            if rd == 1 and rs2 % (2 if xlen == 64 else 4): raise IllegalInstruction('GR2 pair/quartet')
-            if rd == 5 and rs1 % (2 if xlen == 64 else 4): raise IllegalInstruction('GR2 pair/quartet')
+            if rd == 1 and rs2 % (2 if xlen == 64 else 4): raise IllegalInstruction('R3 pair/quartet')
+            if rd == 5 and rs1 % (2 if xlen == 64 else 4): raise IllegalInstruction('R3 pair/quartet')
             return ({1: 'mvin_x', 2: 'mvin_v', 3: 'mvin_buf', 5: 'mvout_x', 6: 'mvout_v', 7: 'mvout_buf'}[rd], dict(rs1=rs1, rs2=rs2))
         if (form == 1 and rd) or (form == 2 and rs2) or (form == 3 and (rd or rs2)): raise IllegalInstruction('unused field')
         return ('exec', dict(form='ABCD'[form], rd=rd, kn=rs1, rs2=rs2, r=r))
@@ -442,6 +442,6 @@ def decode(w, xlen=64):
     raise NotImplementedError('funct2 %d' % f2)
 
 def vec_mdh_ok(instr, vl, sew, vstart):
-    """GR5, GR6 for the vector MDH operand."""
-    if vl * sew < 128: raise IllegalInstruction('GR5')
-    if vstart != 0 and instr in ('getmdv', 'rstrv', 'size_C', 'avail_C', 'setst_C', 'mgmt_C'): raise IllegalInstruction('GR6')
+    """R5, R5 for the vector MDH operand."""
+    if vl * sew < 128: raise IllegalInstruction('R5')
+    if vstart != 0 and instr in ('getmdv', 'rstrv', 'size_C', 'avail_C', 'setst_C', 'mgmt_C'): raise IllegalInstruction('R5')

@@ -83,10 +83,10 @@ control('reversed order mu differs', hashlib.shake_256(tr44 + b'hello' + b'\x00\
 section('3 MDH, States, Policy')
 lk = mk(policy=3, aux=0x1234)
 h = mdh_unpack(lk.mdh())
-check('initial State Ready', h['State'] == ST_READY and h['StateExtension'] == 0 and h['MachineUse'] == 0)
+check('initial State Ready', h['State'] == ST_READY and h['StateExtension'] == 0 and h['MachineProgress'] == 0)
 check('Machine field Type 11 Mode 3 (44)', h['Machine'] == (11 << 4) | 3, h['Machine'])
 check('Machine field Mode 4/5', [mdh_get(mk(p).mdh(), 'Machine') for p in (P65, P87)] == [(11 << 4) | 4, (11 << 4) | 5])
-check('AuxInfo preserved', h['AuxInfo'] == 0x1234)
+check('MachineParams preserved', h['MachineParams'] == 0x1234)
 for imm, name in ((54, 'Success'), (55, 'Failure'), (14, 'undefined 14'), (45, 'undefined 45'), (5, 'undefined 5'), (7, 'undefined 7')):
     lk = mk(); lk.setst(imm); check('setst #%d (%s) -> Invalid' % (imm, name), lk.error and lk.se == SE_INVALID)
 lk = mk(); lk.setst(S_MUIN, 'B', 1); check('Form B into mu_Input -> Invalid', lk.error)
@@ -103,7 +103,7 @@ lk = mk(policy=0); load_priv(lk, sk44); lk.setst(S_READY); check('policy 0 admit
 lk = mk(policy=2); lk.rstr(1); check('restrict ANDs', lk.policy == 0)
 
 # ------------------------------------------------------------------ 4
-section('4 State machine, flags, MachineUse')
+section('4 State machine, flags, MachineProgress')
 lk = mk(rbg=Rbg(XI)); lk.setst(S_GEN); lk.exec('D')
 check('GenerateKeyPair -> pubkey_Output', lk.st == S_PKOUT and lk.flag(HAS_PRIV) and lk.flag(HAS_PUB))
 check('GenerateKeyPair sets flags only privkey|pubkey', lk.se == 3, lk.se, 3)
@@ -188,7 +188,7 @@ v = mk(); load_pub(v, pk44); load_mu(v, mu44); v.setst(S_SIN); v.exec('B', sg + 
 v = mk(); v.setst(S_PKIN); v.exec('B', pk44 + b'x'); check('excess in pubkey -> Failure, pubkey zeroed', v.st == S_FAILURE and v.pubkey == bytes(P44['pk']))
 v.setst(S_READY); load_pub(v, pk44); load_mu(v, mu44); put(v, S_SIN, sg); v.setst(S_SVER); v.exec('D')
 check('Failure -> Ready -> reload works', v.st == S_SUCCESS)
-v = mk(); v.setst(S_PKIN); v.exec('B', pk44 + b'x'); v.setst(S_SIN); check('Failure -> Sign_Input -> Invalid (GR19.3)', v.error)
+v = mk(); v.setst(S_PKIN); v.exec('B', pk44 + b'x'); v.setst(S_SIN); check('Failure -> Sign_Input -> Invalid (R18.3)', v.error)
 
 # ------------------------------------------------------------------ 7
 section('7 Interrupted Sign_Generate')
@@ -203,7 +203,7 @@ info('mu needing %d deterministic iterations found' % NIT)
 check('found a mu needing >= 8 iterations', NIT >= 8, NIT, 8)
 full = signed(mu_hard)
 lk = mk(); load_priv(lk, sk44); load_mu(lk, mu_hard); sign(lk, halt=1)
-check('halt: State stays Sign_Generate, MachineUse P non-zero', lk.st == S_SGEN and lk.mu_use != 0)
+check('halt: State stays Sign_Generate, MachineProgress P non-zero', lk.st == S_SGEN and lk.mu_use != 0)
 n = 1
 while lk.st == S_SGEN:
     pre = lk.mu_use; lk.exec('D', halt=1); n += 1
@@ -254,7 +254,7 @@ control('default limits do not trigger on same input', ver(pk44, mu44, sg).st ==
 
 # ------------------------------------------------------------------ 9
 section('9 kl.derive')
-spec_note('kl.derive (GR29) with an ML-DSA source/destination: not modelled (no derive entry in mldsa_locker.py); UNVERIFIED')
+spec_note('kl.derive (R9) with an ML-DSA source/destination: not modelled (no derive entry in mldsa_locker.py); UNVERIFIED')
 
 # ------------------------------------------------------------------ 10
 section('10 Hint decoding (Algorithm 21)')

@@ -16,7 +16,7 @@ RDY, SGEN, SSCAL, PMUL, SGN, SVER, SHASH, S2ND, SIN, OUT, MABS, SCTX = 1, 2, 3, 
 SETS = (SGEN, SSCAL, SHASH, S2ND, SIN, SCTX)
 MODES = ['secp256r1', 'secp384r1', 'secp521r1', 'x25519', 'x448', 'ed25519', 'ed448',
          'brainpoolP256r1', 'brainpoolP384r1', 'brainpoolP512r1', 'sm2']
-class RbgFailure(Exception): pass       # GR45: the RBG failed -> Invalid
+class RbgFailure(Exception): pass       # R31: the RBG failed -> Invalid
 class RbgUnavailable(Exception): pass   # KLE RBG-unavailable exception, locker unchanged
 
 class EccLocker:
@@ -33,7 +33,7 @@ class EccLocker:
         self.b = self.W * 8; self.ub = self.u * self.b; self.vb = self.v * self.b
         assert (policy == 0) or self.kind != 'mont'
         assert policy != 0 or self.kind != 'ed'
-        self.policy = policy; self.aux = aux & 1; self.ext = ext; self.scp = scp; self.state = RDY; self.err = None   # ext: MachineExtension (1 = public-points, 2 = sealed variant)
+        self.policy = policy; self.aux = aux & 1 if self.kind == 'ed' else 0; self.ext = ext; self.scp = scp; self.state = RDY; self.err = None   # ext: MachineExtension (1 = public-points, 2 = sealed variant); aux: MachineParams bit 10, EdDSA only
         if ext == 2 and self.kind == 'ed': self.err = SE_UNSUPPORTED; self.state = 0         # no sealed EdDSA
         self.flags = 0; self.outtype = 0; self.progress = 0; self.block_base = 0
         self.Scalar = bytearray(self.W); self.SecondPt = bytearray(self.u * self.W); self.Hash = bytearray(self.h // 8)
@@ -52,12 +52,13 @@ class EccLocker:
         return bytes([M.MONT[self.name][4]]) + bytes(self.W - 1)
     @property
     def mdh(self):
-        mu = self.outtype | (self.progress << 2)
-        aux = self.aux | (self.msg_pass << 1) | (self.block_base << 8)
+        assert self.progress < 1 << 12 and self.block_base < 256
+        mu = self.msg_pass | (self.progress << 2)
+        aux = self.block_base | (self.outtype << 8) | (self.aux << 10)
         if self.err is not None:
-            return mdh_pack(Machine=10, MachinePolicy=self.policy, MachineExtension=self.ext, SCProtection=self.scp, State=0, StateExtension=self.err, MachineUse=mu, AuxInfo=aux)
+            return mdh_pack(Machine=10, MachinePolicy=self.policy, MachineExtension=self.ext, SCProtection=self.scp, State=0, StateExtension=self.err, MachineProgress=self.msg_pass, MachineParams=aux)   # R37: the implementation-defined Progress is zeroed
         return mdh_pack(Machine=10, MachinePolicy=self.policy, MachineExtension=self.ext, SCProtection=self.scp, State=self.state, StateExtension=self.flags,
-                        MachineUse=mu, AuxInfo=aux, AuxDataLen=2 + len(self.ads()) // 16 if self.progress else 0)   # GR37: an ADS while Progress != 0
+                        MachineProgress=mu, MachineParams=aux, AuxDataLen=2 + len(self.ads()) // 16 if self.progress else 0)   # R25: an ADS while Progress != 0
     @property
     def invalid(self): return self.err == SE_INVALID
     def _inv(self):
@@ -120,12 +121,12 @@ class EccLocker:
         if self.kind != 'ed': self.RndNum[:] = bytes(len(self.RndNum)); self.setf('rnd', False)
     def setst(self, target, form='A', xs=0):
         self._live()
-        if form not in ('A', 'B'):                        # Forms C and D never name a State (GR13.5)
+        if form not in ('A', 'B'):                        # Forms C and D never name a State (R13.5)
             return self._inv()
         if target in (54, 55, OUT) or target not in self._states() | {0}: return self._inv()
         if target == 0: raise NotImplementedError('kl.clear is out of scope')
         st = self.state
-        # Forms (GR13.5): Ready, Set_Generator, Set_Scalar take A or B; Set_Ctx, Msg_Absorb take B; the rest A
+        # Forms (R13.5): Ready, Set_Generator, Set_Scalar take A or B; Set_Ctx, Msg_Absorb take B; the rest A
         need = {RDY: 'AB', SGEN: 'AB', SSCAL: 'AB', SCTX: 'B', MABS: 'B'}.get(target, 'A')
         if form not in need: return self._inv()
         if form == 'B' and xs == 0 and target not in (RDY, SGEN, SSCAL, MABS): return self._inv()
@@ -133,14 +134,14 @@ class EccLocker:
         # admitted source/target pairs
         if target != RDY:
             ok_src = st == RDY or st in SETS or (st == MABS)
-            if st == target and st not in SETS and st != MABS: ok_src = False       # GR19.2
+            if st == target and st not in SETS and st != MABS: ok_src = False       # R18.2
             if st == MABS and target not in (MABS, SGN, SVER): ok_src = False
             if not ok_src: return self._inv()
         # <<KLE-EdDSA>>: leaving Set_Ctx with an incomplete ctx load, for a State other than Ready or Set_Ctx: Invalid
         if st == SCTX and not self.complete and target not in (RDY, SCTX): return self._inv()
         # a narrowed signing pass ends only toward Ready (KLE-EdDSA Allowed State Transitions)
         if st == MABS and self.pass_id in (0, 1) and self._pass_disabled() and target != RDY: return self._inv()
-        # MR14 / GR38: leaving a Set State drops an incomplete load; any setst drops Progress and RndNum
+        # MR14 / R26: leaving a Set State drops an incomplete load; any setst drops Progress and RndNum
         if st == MABS and target in (MABS, SGN, SVER):
             if self._finalize_pass() == 'invalid': return 'invalid'
         elif st == MABS: self.Hh = self.Hp = None
@@ -210,7 +211,7 @@ class EccLocker:
                 if h: h.exec('B', bytes(data))
             return 'ok'
         if s not in SETS: return self._inv()
-        if not data: return 'ok'                                        # GR18: empty window, State kept
+        if not data: return 'ok'                                        # R17: empty window, State kept
         if self.complete: return self._inv()                           # MR14 item 3: load complete
         f = {SGEN: self.Generator, SSCAL: self.Scalar, SHASH: self.Hash, S2ND: self.SecondPt, SIN: self.Signature, SCTX: self.ctx}[s]
         size = self.ctxlen if s == SCTX else len(f)
@@ -383,37 +384,38 @@ class EccLocker:
     def exec_out(self, n):
         self._live()
         if self.state != OUT or self.ext == 2 and self.outtype == 2: return self._inv()   # sealed: no Form C of a shared secret
+        if self.outtype == 3: return self._inv()
         o = self._outbytes()
-        if self.outtype == 3 or self.block_base + n > len(o): return self._inv()
+        if self.block_base + n > len(o): return self._inv()
         chunk = o[self.block_base:self.block_base + n]; self.block_base += n
         if self.block_base == len(o): self.state = 54
         return chunk
     sealed = property(lambda self: self.ext == 2)
     def derive_source(self):
-        """kl.derive source: Output with OutputType shared secret before any Form C (block_base = 0), unrestricted (GR31.1),
-        or sealed (GR31.3) if self.sealed; anything else is not a source. A peek: derive() consumes it."""
+        """kl.derive source: Output with OutputType shared secret before any Form C (block_base = 0), unrestricted (R12.1),
+        or sealed (R12.3) if self.sealed; anything else is not a source. A peek: derive() consumes it."""
         if self.state == OUT and self.outtype == 2 and self.block_base == 0: return self.shared_secret()
         return None
     def derive(self):
-        """A committed kl.derive of the shared secret (GR28): Output -> Success; outside the source State, Invalid (GR29 item 2)."""
+        """A committed kl.derive of the shared secret (R11): Output -> Success; outside the source State, Invalid (R9 item 2)."""
         self._live()
         z = self.derive_source()
         if z is None: return self._inv()
         self.state = 54; return z
     def derive_to(self, D, length=None):
-        """kl.derive D <- shared secret, D a hash_model Locker (Set_Key, Hash_Absorb) or Key: unrestricted (GR31.1), or restricted
-        with the MDH of this locker if sealed (GR31.3, GR30).  False if refused; D.srcinv: this locker transitions to Invalid too."""
+        """kl.derive D <- shared secret, D a hash_model Locker (Set_Key, Hash_Absorb) or Key: unrestricted (R12.1), or restricted
+        with the MDH of this locker if sealed (R12.3, R10).  False if refused; D.srcinv: this locker transitions to Invalid too."""
         self._live(); D.srcinv = False; z = self.derive_source()
-        if z is None: self._inv(); return False                                        # GR29 item 2: not a source endpoint
+        if z is None: self._inv(); return False                                        # R9 item 2: not a source endpoint
         ok = D.derive(z, length=len(z) if length is None else length, stream=False, src='secret', sealed=self.sealed,
                       smdh=self.mdh if self.sealed else None)
         if D.srcinv: self._inv()
-        elif ok: self.state = 54                                                       # GR28: Output -> Success
+        elif ok: self.state = 54                                                       # R11: Output -> Success
         return ok
     # ------------------------------------------------------------ restrict / clearads / clone
     def rstrl(self, pol):
         self._live()
-        if pol & ~self.policy or (self.kind == 'ed' and pol == 0): return self._inv()   # GR20: narrowing only
+        if pol & ~self.policy or (self.kind == 'ed' and pol == 0): return self._inv()   # R13.4: narrowing only
         self.policy = pol
         if pol == 0:
             self.Signature[:] = bytes(len(self.Signature)); self.Hash[:] = bytes(len(self.Hash)); self.setf('sig', False); self.setf('hash', False)
@@ -456,7 +458,7 @@ class EccLocker:
     @property
     def scc_clear_len1(self): return (self.policy != 0) * -(-self.vb // 128) + (self.ext == 1) * -(-self.ub // 128)
     def export(self):
-        """SCC export: (MDH, Content1). block_base travels in AuxInfo[15:8], OutputType and Progress in MachineUse."""
+        """SCC export: (MDH, Content1). msg_pass [1:0] and Progress [13:2] travel in MachineProgress, block_base [7:0], OutputType [9:8] and the EdDSA modes [10] in MachineParams."""
         self._live(); return self.mdh, b''.join(v for _, v in self._layout())
     def ads(self): return v2b(self.progress, 16) if self.progress else b''   # Content2
     @classmethod
@@ -464,17 +466,17 @@ class EccLocker:
         """SCC import of (mdh, Content1) into a locker of curve `name`: invalid Metadata gives Error State Invalid,
         unsupported Metadata Error State Unsupported (KLE-Metadata-validity). Without Position ii, Generator is the default.
         c2 is the Content2 that the import retains, None when it retains no ADS (ADSDropped = 1, an IMPQUAL mismatch, a failed
-        SIV2 check): a halted operation then restarts (GR38)."""
-        m = mdh_unpack(mdh); pol, ext, aux = m['MachinePolicy'], m['MachineExtension'], m['AuxInfo']
+        SIV2 check): a halted operation then restarts (R26)."""
+        m = mdh_unpack(mdh); pol, ext, aux = m['MachinePolicy'], m['MachineExtension'], m['MachineParams']
         kind = 'ed' if name.startswith('ed') else 'mont' if name.startswith('x') else 'wei'
         if m['Machine'] != 10 or pol > 3 or ext > 2 or (kind == 'mont' and pol) or (kind == 'ed' and not pol) or m['AuxDataLen'] == 1:
             L = cls(name, 0 if kind == 'mont' else 3, rbg=rbg); L._inv(); return L
-        L = cls(name, pol, aux & 1, rbg, ext, m['SCProtection'])
+        L = cls(name, pol, aux >> 10 & 1, rbg, ext, m['SCProtection'])
         if L.err is not None: return L                                    # sealed EdDSA
-        if kind == 'ed' and aux >> 3 & 31: L.err = SE_UNSUPPORTED; L.state = 0; return L   # reserved AuxInfo bits [7:3]
-        st, mu = m['State'], m['MachineUse']
-        L.state, L.flags, L.outtype, L.progress, L.block_base = st, m['StateExtension'], mu & 3, mu >> 2, aux >> 8
-        if kind == 'ed': L.msg_pass = aux >> 1 & 3
+        if kind == 'ed' and aux >> 11: L.err = SE_UNSUPPORTED; L.state = 0; return L   # reserved MachineParams bits [15:11]
+        st, mu = m['State'], m['MachineProgress']
+        L.state, L.flags, L.outtype, L.progress, L.block_base = st, m['StateExtension'], aux >> 8 & 3, mu >> 2, aux & 255
+        if kind == 'ed': L.msg_pass = mu & 3
         if st not in L._states() | {54, 55} or len(c) != sum(len(v) for _, v in L._layout()): L._inv(); return L
         if kind == 'ed':    # HasHashState set exactly in Msg_Absorb, where msg_pass names an open pass (0, 1 or 3); m31
             bad = L.msg_pass not in {MABS: (0, 1, 3), SGN: (0, 2), SVER: (0, 3), 54: (0, 3), 55: (0, 3)}.get(st, (0,))

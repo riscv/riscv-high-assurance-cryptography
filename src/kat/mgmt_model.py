@@ -37,7 +37,7 @@ def validate(md, ctx, zk=True):
     bad |= g('Transparent') == 1 and g('KeyType') == 1
     ver = g('Version')
     if ver == 3:      # <<KLE-GR-sysfmt-import-only>>, <<KLE-Metadata-validity>>
-        bad |= ctx != 'import' or st not in (0, 58, 57) or g('AuxDataLen') == 0 or bool(se or g('KeyType') or g('Transparent') or g('ADSDropped') or g('MachineUse'))
+        bad |= ctx != 'import' or st not in (0, 58, 57) or g('AuxDataLen') == 0 or bool(se or g('KeyType') or g('Transparent') or g('ADSDropped'))
     else:
         bad |= ver != 0 or g('AuxDataLen') == 1
     bad |= (se == 6 and not zk) or bool(g('ExpirationDate') and not zk)
@@ -102,23 +102,23 @@ class KLE:
         s.slots -= 1; l = s.L[k]; l.slot = True
         old = s.pool.pop() if s.pool else 0
         l.content = 0 if s.zero_alloc else old
-    def err(s, k, se):             # GR15
+    def err(s, k, se):             # R37
         m = s.md(k)
         m = mdh_put(mdh_put(m, 'State', 0), 'StateExtension', se)
         m = mdh_put(mdh_put(m, 'AuxDataLen', 0), 'ADSDropped', 0)
         if mdh_get(m, 'Version') == 3: m = mdh_put(m, 'Version', 0)
         if mdh_get(m, 'KeyType') == 2: m = mdh_put(m, 'KeyType', 0)
         s.free(k); s.L[k].mdh = m
-    def tgt(s, kd, r):             # GR4
+    def tgt(s, kd, r):             # R4
         if r:
-            if kd != 0: raise IllegalInstruction('GR4')
+            if kd != 0: raise IllegalInstruction('R4')
             kd = None if s.nl == NONE else s.nl
         s.check_lockers(kd)
         return kd
-    def check_lockers(s, *ks):     # <<KLE-implemented-lockers>>, GR12 item 5
+    def check_lockers(s, *ks):     # <<KLE-implemented-lockers>>, R33 item 5
         if any(k is not None and k != NONE and not 0 <= k < len(s.L) for k in ks):
             raise IllegalInstruction('unimplemented locker')
-    def common(s):                 # locker-state-independent checks (GR12), reduced
+    def common(s):                 # locker-state-independent checks (R33), reduced
         if not s.csk or not s.csk_levels: raise Trap('no_csk', 0)
     def write_mklcsk(s, i, v):     # <<KLE-CSR-mklcsk>>, first way, RV64: a write to mklcsk0 restarts the group
         if i == 0: s.csk_partial.clear()
@@ -127,7 +127,7 @@ class KLE:
         if len(s.csk_partial) == 4:
             if any(x for _, x in s.csk_partial): s.csk_levels.add(s.csk_sel)   # zeros(256) unconfigures
             s.csk_partial.clear()
-    def require_csk(s, md):        # only the SCC opening/completion steps that use this level (not GR12)
+    def require_csk(s, md):        # only the SCC opening/completion steps that use this level (not R33)
         level = mdh_get(md, 'SCProtection')
         if level in s.csk_levels and (s.multcsk or level == s.csk_sel): return
         if s.multcsk and s.csk_method in (1, 2):
@@ -187,7 +187,7 @@ class KLE:
         s.err(k, immed)
     # ---- usage instructions
     def usage_gate(s, k):
-        """GR13.5 items 2,3: UsagePolicy then ExpirationDate.  False if an Error State was entered."""
+        """R13.5 items 2,3: UsagePolicy then ExpirationDate.  False if an Error State was entered."""
         m = s.md(k)
         if not (mdh_get(m, 'UsagePolicy') >> s.mode & 1): raise Trap('privilege_violation')
         d = mdh_get(m, 'ExpirationDate')
@@ -232,8 +232,8 @@ class KLE:
             if form != 'A' or kd != 0 or r: raise IllegalInstruction('clearall')
             return s.clearall()
         if immed == 64: return s.clearads(kd, r, form)
-        if 56 <= immed <= 63: raise IllegalInstruction('GR19.4 reserved immed7')
-        if immed in (54, 55) or immed > 65:        # GR19.5; no toy Machine defines 66-127
+        if 56 <= immed <= 63: raise IllegalInstruction('R2 reserved immed7')
+        if immed in (54, 55) or immed > 65:        # R19; no toy Machine defines 66-127
             s.common(); k = s.tgt(kd, r)
             if k is None or mdh_get(s.md(k), 'State') == 0: return
             if s.config(s.md(k)): raise Trap('privilege_violation')
@@ -248,7 +248,7 @@ class KLE:
         if s.config(m): raise Trap('privilege_violation')
         if not s.usage_gate(k): return
         if form != 'A': s.err(k, SE_INVALID); return
-        for n in ('AuxDataLen', 'ADSDropped', 'MachineUse', 'AuxInfo'): m = mdh_put(m, n, 0)
+        for n in ('AuxDataLen', 'ADSDropped', 'MachineProgress', 'MachineParams'): m = mdh_put(m, n, 0)
         s.L[k].mdh = m
     # ---- restrict
     def rstr(s, kd, rq, r=0, part='v'):
@@ -324,7 +324,7 @@ class KLE:
         if immed == 57: return s._export_open(k)
         s.start = 0; s.free(k)
         if immed == 58 and mdh_get(md, 'State') == 0 and 1 <= mdh_get(md, 'StateExtension') <= 6:
-            # short import: invalid Metadata gives Invalid; otherwise the MDH is kept as is, but for GR15
+            # short import: invalid Metadata gives Invalid; otherwise the MDH is kept as is, but for R37
             if s.val(md, 'import') == 'invalid': s.L[k].mdh = mdh_pack(State=0, StateExtension=SE_INVALID); return
             s.L[k].mdh = md; s.err(k, mdh_get(md, 'StateExtension')); return
         v = s.val(md, 'provision' if immed == 56 else 'import')
@@ -333,7 +333,7 @@ class KLE:
         if immed == 58 and mdh_get(md, 'Version') != 3 and mdh_get(md, 'State') not in PI_STATES:
             s.require_csk(md)
         s.alloc(k); m = md
-        if immed == 56: m = mdh_put(mdh_put(mdh_put(m, 'MachineUse', 0), 'AuxInfo', 0), 'State', 56)
+        if immed == 56: m = mdh_put(mdh_put(mdh_put(m, 'MachineProgress', 0), 'MachineParams', 0), 'State', 56)
         else:
             m = mdh_put(m, 'State', 60 if base_type(mdh_get(md, 'State')) == 'pi' else 58)
             if mdh_get(md, 'Version') != 3:      # <<KLE-MVR-open>>: ADSDropped at import
@@ -349,12 +349,12 @@ class KLE:
     def mvin(s, content, tag=0):
         k = None if s.nl == NONE else s.nl
         if k is None or mdh_get(s.md(k), 'State') == 0: return
-        if mdh_get(s.md(k), 'State') not in (56, 58, 60): raise IllegalInstruction('GR24')
+        if mdh_get(s.md(k), 'State') not in (56, 58, 60): raise IllegalInstruction('R15')
         s.L[k].content = content; s.L[k].tag = tag
     def mvout(s):
         k = None if s.nl == NONE else s.nl
         if k is None or mdh_get(s.md(k), 'State') == 0: return (0, 0)
-        if mdh_get(s.md(k), 'State') not in (57, 59): raise IllegalInstruction('GR24')
+        if mdh_get(s.md(k), 'State') not in (57, 59): raise IllegalInstruction('R15')
         return (s.L[k].content, toy_tag(s.L[k].content))
     def _sysfmt_complete(s, k): raise NotImplementedError
     def _complete(s, k, ml):
@@ -366,7 +366,7 @@ class KLE:
             if mdh_get(m, 'KeyType') == 2:
                 s.rng = (s.rng * 6364136223846793005 + 1442695040888963407) & mask(64); l.content = s.rng
                 m = mdh_put(m, 'KeyType', 0)
-            l.mdh = mdh_put(mdh_put(mdh_put(mdh_put(m, 'State', 1), 'StateExtension', 0), 'MachineUse', 0), 'AuxInfo', 0); return
+            l.mdh = mdh_put(mdh_put(mdh_put(mdh_put(m, 'State', 1), 'StateExtension', 0), 'MachineProgress', 0), 'MachineParams', 0); return
         mst = mdh_get(ml, 'State')
         v3 = mdh_get(m, 'Version') == 3
         adm = set(PI_STATES) if base_type(st) == 'pi' else set(range(1, 56)) | set(SCC_STATES)

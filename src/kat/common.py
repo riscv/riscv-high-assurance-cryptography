@@ -324,9 +324,9 @@ def double(s, b=128):
 MDH_FIELDS = [
     ('Machine', 0, 12), ('MachinePolicy', 12, 2), ('MachineExtension', 14, 2), ('SCProtection', 16, 2), ('Reserved18', 18, 1),
     ('Transparent', 19, 1), ('State', 20, 6), ('StateExtension', 26, 4), ('KeyType', 30, 2),
-    ('AuxDataLen', 32, 14), ('Reserved46', 46, 1), ('ADSDropped', 47, 1), ('MachineUse', 48, 14),
+    ('AuxDataLen', 32, 14), ('Reserved46', 46, 1), ('ADSDropped', 47, 1), ('MachineProgress', 48, 14),
     ('Version', 62, 2), ('UsagePolicy', 64, 5), ('Locality', 69, 9), ('Reserved79_78', 78, 2),
-    ('AuxInfo', 80, 16), ('ExpirationDate', 96, 20), ('Reserved127_116', 116, 12)]
+    ('MachineParams', 80, 16), ('ExpirationDate', 96, 20), ('Reserved127_116', 116, 12)]
 _MF = {n: (lo, w) for n, lo, w in MDH_FIELDS}
 def mdh_get(mdh, name):
     lo, w = _MF[name]; return (mdh >> lo) & mask(w)
@@ -357,10 +357,10 @@ def sc_includes(v, w):
     """Two-bit SCProtection level v includes w when v has every set bit of w."""
     return 0 <= v < 4 and 0 <= w < 4 and w & ~v == 0
 def transparent_leak(dmd, smd):
-    """Rule GR30: a Transparent destination of a source that is not Transparent would export the secret in clear."""
+    """Rule R10: a Transparent destination of a source that is not Transparent would export the secret in clear."""
     return bool(mdh_get(dmd, 'Transparent') and not mdh_get(smd, 'Transparent'))
 def gr40(dmd, smd):
-    """Rule GR30 for a restricted transfer: dmd narrowed by smd, or None (destination Privilege Violation) for an SCProtection that does not include that of the
+    """Rule R10 for a restricted transfer: dmd narrowed by smd, or None (destination Privilege Violation) for an SCProtection that does not include that of the
     source, a Transparent destination of a source that is not, or a failed narrowing."""
     if not sc_includes(mdh_get(dmd, 'SCProtection'), mdh_get(smd, 'SCProtection')) or transparent_leak(dmd, smd): return None
     return narrow(dmd, smd)
@@ -492,7 +492,7 @@ def _selftest():
     check('MDH widths total 128', sum(w for _, _, w in MDH_FIELDS) == 128 and
           all(MDH_FIELDS[i][1] + MDH_FIELDS[i][2] == MDH_FIELDS[i + 1][1] for i in range(len(MDH_FIELDS) - 1)))
     f = dict(Machine=0xABC, MachinePolicy=3, SCProtection=2, State=55, StateExtension=9, KeyType=2, AuxDataLen=0x3FFF,
-             ADSDropped=1, MachineUse=0x2AAA, Version=3, UsagePolicy=0x1F, Locality=0x1FF, AuxInfo=0xBEEF,
+             ADSDropped=1, MachineProgress=0x2AAA, Version=3, UsagePolicy=0x1F, Locality=0x1FF, MachineParams=0xBEEF,
              ExpirationDate=0xFFFFF)
     m = mdh_pack(**f)
     check('MDH round trip', all(mdh_unpack(m)[k] == v for k, v in f.items()))

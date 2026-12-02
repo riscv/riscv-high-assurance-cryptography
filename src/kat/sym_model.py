@@ -1,6 +1,6 @@
 """Locker model of the symmetric-cipher Machines (ECB, CBC, CFB, OFB, CTR, XCTR, XEX), derived from
 Zkl-ISA-machines.adoc (KLE-ECB-mode, KLE-chaining, CTR/XCTR, KLE-XEX-XTS-modes), Machine Rules MR1-MR19 and
-General Rules GR14, GR15, GR13.5, GR18, GR19, GR13.2, GR32-GR34 of Zkl-ISA-unpriv.adoc.  Bytes/ints as in common.py.
+General Rules R36, R37, R13.5, R17, R18, R13.2, R20-R22 of Zkl-ISA-unpriv.adoc.  Bytes/ints as in common.py.
 
 Locker(machine, policy, key, key2=None, skid=False) -> locker just provisioned (State Ready); an invalid PI
 (policy 0, XEX key2 == key1) leaves an Error State Invalid.
@@ -28,7 +28,7 @@ class Locker:
         self.policy = policy; self.kl = KEYLEN[self.cipher]; self.skid = skid
         self.err = None; self.key, self.key2 = key, key2; self.state = S_READY; self.enter_ready()
         self.aux = aux if aux is not None else (128 if self.mode == 'CFB' else 0); self.u = self.aux & 255
-        if self.mode == 'CFB' and not (0 < self.u <= 128 and self.aux >> 8 == 0): self.invalid()   # u = AuxInfo[7:0], fixed at provisioning
+        if self.mode == 'CFB' and not (0 < self.u <= 128 and self.aux >> 8 == 0): self.invalid()   # u = MachineParams[7:0], fixed at provisioning
         if policy == 0 or (self.mode == 'XEX' and key2 is not None and key == key2): self.invalid()
 
     def enc(self, k, b): return cipher_enc(self.cipher, k, b)
@@ -39,7 +39,7 @@ class Locker:
         self.iv = 0; self.ctr = 1 if self.mode == 'XCTR' else 0; self.mask = 0; self.steal = 0
     def mdh(self):
         return mdh_pack(Machine=self.m, MachinePolicy=self.policy, State=0 if self.inert() else self.state,
-                        StateExtension=self.err or self.steal, KeyType=1 if self.skid else 0, AuxInfo=self.aux)
+                        StateExtension=self.err or self.steal, KeyType=1 if self.skid else 0, MachineParams=self.aux)
 
     # ---- kl.setst
     def allowed(self, s):
@@ -90,8 +90,8 @@ class Locker:
         gran = 1 if m == 'CFB' else 16
         if okst and not self.policy & {S_ENC: 1, S_DEC: 2, S_OPERATE: 3}[st]: okst = False       # MR1: State disabled by MachinePolicy
         if not okst: self.invalid(); return 0, 0
-        if klstart * 8 >= kllen: return 0, 0                        # GR18 item 1: empty window (KLLEN = 0 too)
-        if kllen % (8 * gran): self.invalid(); return 0, 0          # GR18 item 2 / MR6: output window zeroed
+        if klstart * 8 >= kllen: return 0, 0                        # R17 item 1: empty window (KLLEN = 0 too)
+        if kllen % (8 * gran): self.invalid(); return 0, 0          # R17 item 2 / MR6: output window zeroed
         single = m == 'XEX' and self.steal                           # one block, only interruption point 0
         ip = kllen // 8 if single else (self.u * 8 // gcd(8, self.u) // 8 if m == 'CFB' else 16)
         if klstart % ip: self.invalid(); return 0, 0
@@ -181,7 +181,7 @@ class Locker:
         L.key = content[:k]; p = k
         if L.mode == 'XEX': L.key2 = content[p:p + k]; p += k; bad |= L.key == L.key2
         if L.mode in ('CBC', 'OFB', 'CFB'): L.iv = b2v(content[p:p + 16]); p += 16
-        L.aux = f['AuxInfo']; L.u = L.aux & 255
+        L.aux = f['MachineParams']; L.u = L.aux & 255
         if L.mode == 'CFB': bad |= not (0 < L.u <= 128 and L.aux >> 8 == 0)
         if L.mode == 'CTR': L.iv = b2v(content[p:p + 12]); L.ctr = b2v(content[p + 12:p + 16])
         if L.mode == 'XCTR': L.iv = b2v(content[p:p + 16]); L.ctr = b2v(content[p + 16:p + 24])

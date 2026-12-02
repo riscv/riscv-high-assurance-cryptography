@@ -174,7 +174,7 @@ for tlp in (0, 56, 63, 100, 136, 256):
     check('provisioning with tag_len_p=%d: Invalid' % tlp, inv(CMAC(key, tag_len_p=tlp)))
 check('TDEA provisioning with tag_len_p=72 > b: Invalid', inv(CMAC(TK, cipher='TDEA', tag_len_p=72)))
 m = at(HABL, key=key, tag_len_p=96); sc = m.export()[0]
-check('AuxInfo holds tag_len_p = 96', m.tag_len_p == 96)
+check('MachineParams holds tag_len_p = 96', m.tag_len_p == 96)
 q = CMAC.from_sc(HABL, sc, tag_len_p=96); q.setst(HV, 'B', 96); check('import keeps tag_len_p: Hash_Verify Xs=96 accepted', q.st == HV and q.tag_len_p == 96)
 q = CMAC.from_sc(HABL, sc, tag_len_p=96); q.setst(HV, 'B', 128); check('import keeps tag_len_p: Hash_Verify Xs=128 Invalid', inv(q))
 for tlp in (0, 60, 136):
@@ -212,7 +212,7 @@ control('verify with a truncated tag shorter than 64 bits is refused', inv((lamb
 section('ported from the old KAT: KLIOBUF substitution, empty window, restrict at issue, Ready')
 m = at(ABSORB); m.zklio = True; m.exec('D', b2v(bytes(16)), 128); check('Zklio: Form D substitutes for Form B in Hash_Absorb', m.st == ABSORB and m.any)
 m = at(ABSORB); m.exec('D', 0, 128); check('no Zklio: Form D is a wrong Form', inv(m))
-m = CMAC(KEY if 'KEY' in globals() else bytes(16)); m.setst(ABSORB); m.setst(HABL, 'B', 0); m.exec('B', 0, 0); check('KLLEN = 0 after an empty-message last block: Invalid (MR10, GR13.5)', m.st == INV)
+m = CMAC(KEY if 'KEY' in globals() else bytes(16)); m.setst(ABSORB); m.setst(HABL, 'B', 0); m.exec('B', 0, 0); check('KLLEN = 0 after an empty-message last block: Invalid (MR10, R13.5)', m.st == INV)
 m = at(HABL); m.rstr(1); m.setst(HV, 'B', 128); check('restrict removes verify: Hash_Verify refused', inv(m))
 m = at(HOUT); m.rstr(2); m.exec('C', 0, 128); check('restrict removes generate after entering Hash_Output: exec refused at issue (MR1)', inv(m))
 done()

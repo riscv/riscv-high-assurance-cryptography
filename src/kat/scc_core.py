@@ -72,7 +72,7 @@ def scc_decrypt(AD, sep, SIV, C, K, nclear=0):
 
 # ------------------------------------------------------------------ locker model of export / import
 SCC_MACHINES = {0x20: 32, 0x00: 16}          # supported Machines: AES256_ECB, AES128_ECB (key bytes)
-SCC_CLEARLEN1 = {}                            # Machine -> SCC_ClearLen1 (GR9); the symmetric Machines have none
+SCC_CLEARLEN1 = {}                            # Machine -> SCC_ClearLen1 (R40); the symmetric Machines have none
 def scc_clearlen1(mdh, clear1=None):
     return SCC_CLEARLEN1.get(mdh_get(mdh, 'Machine'), 0) if clear1 is None else clear1
 def scc_loc_bits(js):
@@ -138,13 +138,13 @@ def scc_eff_csk(mdh, csk, lst):
     l2 = e[2 + ((loc >> 2) & 3)] if (loc >> 2) & 3 else 0
     return hw_kdf(csk, l1, l2)
 def scc_export(L, csk, lst, impq, clear1=None, clear2=0):
-    """L: dict(mdh, c1 bytes, c2 bytes).  Returns the SCC image bytes.  clear1/clear2: SCC_ClearLen1/2 (GR9)."""
+    """L: dict(mdh, c1 bytes, c2 bytes).  Returns the SCC image bytes.  clear1/clear2: SCC_ClearLen1/2 (R40)."""
     f = mdh_unpack(L['mdh'])
     if f['State'] == 0 and f['StateExtension'] in ERROR_STATES: return v2b(L['mdh'], 16)
     assert f['ADSDropped'] == 0
     pad = L['c1'] + b'\0' * (-len(L['c1']) % 16)
     n1 = scc_clearlen1(L['mdh'], clear1); P1 = _blocks(pad)
-    if f['Transparent']: n1, clear2 = len(P1), len(L['c2']) // 16   # GR9: the whole Content in clear
+    if f['Transparent']: n1, clear2 = len(P1), len(L['c2']) // 16   # R40: the whole Content in clear
     k = scc_eff_csk(L['mdh'], csk, lst)
     siv, c1 = scc_encrypt(scc_ad(L['mdh'], lst) + P1[:n1], 0, P1[n1:], k); c1 = P1[:n1] + c1
     img = v2b(L['mdh'], 16) + v2b(siv, 16)
@@ -175,7 +175,7 @@ def scc_import(img, csk, lst, impq, max_ads=64, ml_state=None, zklexpire=False, 
     c1 = _blocks(img[o:o + c1p]); o += c1p
     c2 = _blocks(img[o:o + 16 * (f['AuxDataLen'] - 2)]) if ads and not drop else []
     n1 = scc_clearlen1(work, clear1)
-    if f['Transparent']: n1, clear2 = len(c1), len(c2)   # GR9: the whole Content in clear
+    if f['Transparent']: n1, clear2 = len(c1), len(c2)   # R40: the whole Content in clear
     k = scc_eff_csk(work, csk, lst)
     ok, P = scc_decrypt(scc_ad(work, lst) + c1[:n1], 0, siv, c1[n1:], k, n1); P = c1[:n1] + P if ok else [0] * len(c1)
     if not ok:
@@ -188,6 +188,6 @@ def scc_import(img, csk, lst, impq, max_ads=64, ml_state=None, zklexpire=False, 
         if not good: drop = 1
         work = mdh_put(work, 'ADSDropped', drop)
     if f['AuxDataLen'] == 0 or drop:
-        work = mdh_put(mdh_put(mdh_put(mdh_put(work, 'MachineUse', 0), 'AuxInfo', 0), 'ADSDropped', 0), 'AuxDataLen', 0)
+        work = mdh_put(mdh_put(mdh_put(mdh_put(work, 'MachineProgress', 0), 'MachineParams', 0), 'ADSDropped', 0), 'AuxDataLen', 0)
         p2 = []
     return 'ok', dict(mdh=work, c1=_bytes(P)[:c1n], c2=_bytes(p2))

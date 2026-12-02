@@ -38,6 +38,8 @@ def verify(L, Q, sig, hf, gen=None):
     if gen is not None: load(L, SGEN, gen, 'B')
     load(L, S2ND, Q); load(L, SIN, sig); load(L, SHASH, hf); L.setst(SVER); return L.exec_D()
 def xy(P, W): return le(P[0], W) + le(P[1], W)
+def remeta(L, **kw):
+    m, c = L.export(); f = mdh_unpack(m); f.update(kw); return EccLocker.imported(L.name, mdh_pack(**f), c, L.ads())
 
 # ------------------------------------------------------------------ 1
 section('Domain parameters and b/h/j/u/v')
@@ -128,7 +130,7 @@ for nm in ('secp256r1', 'brainpoolP256r1', 'sm2'):
     check(nm + ': Output 24+24+16 bytes of 64-byte field -> Success', (lambda L: (L.exec_out(24) + L.exec_out(24) + L.exec_out(16) if W == 32 else 0) and L.state == 54)(pt_mul(nm, 5)[0]) if W == 32 else True)
     L, r = pt_mul(nm, 5); L.exec_out(60); check(nm + ': excess emit -> Invalid', L.exec_out(8) == 'invalid')
 L = EccLocker('secp256r1', rbg=lambda n: (_ for _ in ()).throw(RbgFailure()))
-check('GR45: RBG failure on random Scalar -> Invalid', L.setst(SSCAL, 'B', 1) == 'invalid' and L.invalid)
+check('R31: RBG failure on random Scalar -> Invalid', L.setst(SSCAL, 'B', 1) == 'invalid' and L.invalid)
 L = EccLocker('secp256r1', rbg=lambda n: (_ for _ in ()).throw(RbgUnavailable()))
 check('RBG unavailable raises, locker unchanged', raises(L.setst, SSCAL, 'B', 1, exc=RbgUnavailable) and not L.invalid)
 L = EccLocker('secp256r1', rbg=rbg_k(7)); L.setst(SSCAL, 'B', 1)
@@ -190,17 +192,25 @@ check('SM2 verify with wrong e -> Failure', verify(EccLocker('sm2'), xy(Q, 32), 
 check('SM2 verify t = (r+s) mod n = 0 -> Failure', verify(EccLocker('sm2'), xy(Q, 32), le(sm2r, 32) + le(C.n - sm2r, 32), le(e, 32)) == 'failure')
 
 # ------------------------------------------------------------------ 6
-section('Progress, halting, resume (GR38), clone (GR38), clearads')
+section('Progress, halting, resume (R26), clone (R26), clearads')
 def sign_setup(nm='secp256r1', k=5):
     L = EccLocker(nm, rbg=rbg_k(k)); load(L, SSCAL, le(0x1234, L.W)); load(L, SHASH, le(0x777, L.W)); L.setst(SGN); return L
 ref = M.ecdsa_sign(M.Wei('secp256r1'), 0x1234, 0x777, 5)
 L = sign_setup(); r = L.exec_D(halt=True)
 check('halted Sign_Generate: still Sign_Generate, Progress != 0, RndNum held', r == 'halted' and L.state == SGN and L.progress != 0 and L.has('rnd') and b2v(L.RndNum) == 5)
-check('MachineUse: Progress in [13:2], OutputType in [1:0]', mdh_get(L.mdh, 'MachineUse') >> 2 == L.progress and mdh_get(L.mdh, 'MachineUse') & 3 == L.outtype)
+check('MachineProgress: Progress in [13:2]; MachineParams: OutputType in [9:8]', mdh_get(L.mdh, 'MachineProgress') >> 2 == L.progress and mdh_get(L.mdh, 'MachineParams') >> 8 & 3 == L.outtype)
+Lh = copy.deepcopy(L); Lh.setst(1, 'C')
+check('halted Sign_Generate, then an Error State: R37 zeroes Progress in the Error-State MDH', Lh.err is not None and mdh_get(Lh.mdh, 'MachineProgress') == 0)
+_Lo = [pt_mul('secp256r1', 5)[0], pt_mul('secp256r1', 5, xy(M.Wei('secp256r1').mul(3, M.Wei('secp256r1').G), 32))[0], sign_setup()]
+_Lo[2].exec_D(); _Ls = EccLocker('secp256r1', policy=1, ext=2); load(_Ls, SSCAL, le(5, 32)); load(_Ls, S2ND, xy(M.Wei('secp256r1').mul(3, M.Wei('secp256r1').G), 32)); _Ls.setst(PMUL); _Ls.exec_D()
+check('Output: MachineParams[9:8] = OutputType for point, shared secret, signature and sealed shared secret',
+      [mdh_get(x.mdh, 'MachineParams') >> 8 & 3 for x in _Lo + [_Ls]] == [0, 2, 1, 2] and all(x.state == OUT for x in _Lo + [_Ls]))
+check('Output: an import with OutputType = 3 (reserved) -> Form C kl.exec Invalid', remeta(_Lo[0], MachineParams=3 << 8).exec_out(8) == 'invalid')
+check('x25519 and secp256r1: MachineParams bit 10 is not defined and stays 0', all(mdh_get(EccLocker(n, policy=0 if n[0] == 'x' else 3).mdh, 'MachineParams') == 0 for n in ('x25519', 'secp256r1')))
 L.rbg = rbg_k(9); r = L.exec_D()
 check('resume uses held RndNum (not a fresh k)', r == 'output' and (b2v(drain(L)[:32]), ) == (ref[0],))
 L = sign_setup(); L.exec_D(halt=True)
-check('same-State setst into Sign_Generate is not admitted (GR19.2) -> Invalid', L.setst(SGN) == 'invalid' and L.invalid)
+check('same-State setst into Sign_Generate is not admitted (R18.2) -> Invalid', L.setst(SGN) == 'invalid' and L.invalid)
 L = sign_setup(); L.exec_D(halt=True)
 check('from halted Sign_Generate, a Set State is not admitted (only Ready/clearads) -> Invalid', L.setst(SHASH) == 'invalid')
 L = sign_setup(); L.exec_D(halt=True); L.clearads()
@@ -293,8 +303,8 @@ Ls, _ = pt_mul('sm2', 5, xy(Q, 32)); P = C.mul(5, Q)
 check('SM2 shared secret = x2||y2, each 32 bytes big-endian (64 bytes)', Ls.shared_secret() == P[0].to_bytes(32, 'big') + P[1].to_bytes(32, 'big'))
 check('derive_source outside Output -> None', EccLocker('secp256r1').derive_source() is None)
 Lz, _ = pt_mul('secp256r1', 5, xy(Cc.G, 32)); Z5 = Lz.shared_secret()
-check('kl.derive of the shared secret: one transfer, Output -> Success (GR28)', Lz.derive() == Z5 and Lz.state == 54)
-check('a second kl.derive in Success -> Invalid (GR29 item 2)', Lz.derive() == 'invalid' and Lz.invalid)
+check('kl.derive of the shared secret: one transfer, Output -> Success (R11)', Lz.derive() == Z5 and Lz.state == 54)
+check('a second kl.derive in Success -> Invalid (R9 item 2)', Lz.derive() == 'invalid' and Lz.invalid)
 Lz, _ = pt_mul('secp256r1', 5, xy(Cc.G, 32)); Lz.derive()
 check('Form C after the kl.derive (Success) -> Invalid', Lz.exec_out(1) == 'invalid')
 Lz, _ = pt_mul('secp256r1', 5, xy(Cc.G, 32)); Lz.exec_out(1)
@@ -332,7 +342,7 @@ for nm in ('ed25519', 'x25519'):
     L = EccLocker(nm, policy=3 if nm == 'ed25519' else 0, ext=1); load(L, SSCAL, le(9, L.W)); L.setst(PMUL)
     check('%s Point_Mul on the default Generator admitted' % nm, L.exec_D() == 'output')
 
-section('sealed variant (MachineExtension = 2): Generator fixed, the shared secret leaves only by kl.derive (GR31.3)')
+section('sealed variant (MachineExtension = 2): Generator fixed, the shared secret leaves only by kl.derive (R12.3)')
 for nm, d, Qb, Z in V.ECDH[:1]:
     W = EccLocker(nm).W
     L = EccLocker(nm, policy=1, ext=2); load(L, SSCAL, le(d, W)); load(L, S2ND, xy(Qb, W)); L.setst(PMUL); r = L.exec_D()
@@ -488,7 +498,7 @@ L = EccLocker('ed25519'); ed_sign(L, H(RFC[0][0]), b'', b'')
 check('RFC 8032 TEST 1 (empty message): signature e5564300...100b', drain(L) == H(RFC[0][3]))
 # msg_pass tracking and gating
 L = EccLocker('ed25519'); sd = bytes(range(32)); load(L, SSCAL, sd)
-L.setst(MABS, 'B', 0); check('Msg_Absorb pass 1 entered; HasHashState set; AuxInfo msg_pass visible', L.has('rnd') and L.state == MABS)
+L.setst(MABS, 'B', 0); check('Msg_Absorb pass 1 entered; HasHashState set; MachineProgress msg_pass visible', L.has('rnd') and L.state == MABS)
 L.exec_in(b'abc'); L.setst(MABS, 'B', 1)
 check('pass 2: msg_pass = 1 recorded after pass 1, HasSignature cleared', L.msg_pass == 1 and not L.has('sig'))
 L.exec_in(b'abd'); r = L.setst(SGN)
@@ -500,7 +510,7 @@ L = EccLocker('ed25519'); load(L, SSCAL, sd); L.setst(MABS, 'B', 0); L.exec_in(b
 check('Msg_Absorb may only leave to Msg_Absorb, Sign_Generate, Sign_Verify or Ready -> Invalid', r == 'invalid')
 L = EccLocker('ed25519'); load(L, SSCAL, sd); L.setst(MABS, 'B', 0); L.exec_in(b'a'); r = L.setst(RDY)
 check('Msg_Absorb -> Ready admitted, HasHashState cleared, msg_pass 0', r == 'ok' and L.msg_pass == 0 and not L.has('rnd'))
-L = EccLocker('ed25519', aux=0); load(L, SSCAL, sd); check('AuxInfo bit 0 = 0 -> Msg_Absorb Invalid', L.setst(MABS, 'B', 0) == 'invalid')
+L = EccLocker('ed25519', aux=0); load(L, SSCAL, sd); check('MachineParams bit 10 = 0 -> Msg_Absorb Invalid', L.setst(MABS, 'B', 0) == 'invalid')
 L = EccLocker('ed25519'); check('Msg_Absorb Form A -> Invalid', L.setst(MABS, 'A') == 'invalid')
 L = EccLocker('ed25519'); check('Msg_Absorb Xs = 3 -> Invalid', (load(L, SSCAL, sd), L.setst(MABS, 'B', 3))[1] == 'invalid')
 L = EccLocker('ed25519'); check('Set_Ctx length 256 -> Invalid', L.setst(SCTX, 'B', 256) == 'invalid')
@@ -532,10 +542,8 @@ section('SCC export and import: Serialized Content of KLE-ECC and KLE-EdDSA, Met
 def rt(L):
     """export, import into a new locker, re-export: the new locker and its SCC"""
     m, c = L.export(); I = EccLocker.imported(L.name, m, c, L.ads(), rbg=L.rbg); return I, I.export() == (m, c)
-def remeta(L, **kw):
-    m, c = L.export(); f = mdh_unpack(m); f.update(kw); return EccLocker.imported(L.name, mdh_pack(**f), c, L.ads())
 def aux_mp(L, mp):
-    m, c = L.export(); f = mdh_unpack(m); f['AuxInfo'] = f['AuxInfo'] & ~6 | mp << 1
+    m, c = L.export(); f = mdh_unpack(m); f['MachineProgress'] = f['MachineProgress'] & ~3 | mp
     return EccLocker.imported(L.name, mdh_pack(**f), c, L.ads())
 L = EccLocker('ed25519'); load(L, SSCAL, bytes(range(32))); L.setst(MABS, 'B', 0)
 check('m31: import of Msg_Absorb with msg_pass = 2 -> Invalid', aux_mp(L, 2).invalid and not aux_mp(L, 0).invalid)
@@ -577,10 +585,14 @@ check('import keeps Generator, SecondPt, Scalar, Hash, Signature and the Has fla
 L = EccLocker('ed448'); m, c = L.export(); o = L.vb // 8 + 14
 check('ed448 Position i.a = 112 bits, ii Generator, iii SecondPt, iii.a = 112 bits, iv Scalar at byte %d' % (o + 2 * L.W + 14 - L.W),
       c[o:o + L.W] == L._default_gen() and len(c) == spec_len(L))
-# Set states: a partial load travels with block_base in AuxInfo[15:8] and resumes
+# Set states: a partial load travels with block_base in MachineParams[7:0] and resumes
 L = EccLocker('secp384r1'); W = L.W; L.setst(SHASH); L.exec_in(le(0x5a5a, W)[:20])
 m, c = L.export()
-check('Set_Hash partial load: AuxInfo[15:8] = block_base = 20', mdh_get(m, 'AuxInfo') >> 8 == 20 and L.block_base == 20)
+check('Set_Hash partial load: MachineParams[7:0] = block_base = 20', mdh_get(m, 'MachineParams') & 255 == 20 and L.block_base == 20)
+L5 = EccLocker('ed448'); L5.setst(SCTX, 'B', 255); L5.exec_in(bytes(range(200))); m5, _ = L5.export()
+check('ed448 ctx load: block_base 200 in MachineParams[7:0], beside the mode bit 10', mdh_get(m5, 'MachineParams') == 200 | 1 << 10)
+L5.exec_in(bytes(55)); I5, same5 = rt(L5)
+check('ed448 full ctx load: block_base 255 fits MachineParams[7:0], survives export and import', same5 and I5.block_base == 255 and I5.complete)
 L.clearads(); check('kl.clearads does not restart a load in progress (MR14 item 5)', L.block_base == 20 and L.export() == (m, c))
 I, same = rt(L); I.exec_in(le(0x5a5a, W)[20:])
 check('imported partial load resumes: Hash complete, HasHash set', same and I.has('hash') and b2v(I.Hash) == 0x5a5a and I.complete)
@@ -632,11 +644,11 @@ for nm in ('ed25519', 'ed448'):
     else:
         bb = b2v(xi[200:202])
         check('ed448 pass 1: Position xi = SHAKE256 state | block_base, no cumul_len', bb == 8 * len(dp + b'abc') and not any(xi[202:]))
-    check('%s pass 1: HasHashState set, H\' (Position xii) zero, AuxInfo msg_pass = 0' % nm,
-          L.has('rnd') and not any(hpos(L, c, 1)) and mdh_get(m, 'AuxInfo') >> 1 & 3 == 0)
+    check('%s pass 1: HasHashState set, H\' (Position xii) zero, MachineProgress msg_pass = 0' % nm,
+          L.has('rnd') and not any(hpos(L, c, 1)) and mdh_get(m, 'MachineProgress') & 3 == 0)
     L.setst(MABS, 'B', 1); L.exec_in(b'ab'); m, c = L.export()
-    check('%s pass 2: Position xii holds H\' (dom | prefix | M so far), AuxInfo msg_pass = 1' % nm,
-          any(hpos(L, c, 1)) and mdh_get(m, 'AuxInfo') >> 1 & 3 == 1)
+    check('%s pass 2: Position xii holds H\' (dom | prefix | M so far), MachineProgress msg_pass = 1' % nm,
+          any(hpos(L, c, 1)) and mdh_get(m, 'MachineProgress') & 3 == 1)
     L2 = copy.deepcopy(L); L2.rstrl(2); m2, c2 = L2.export()
     check('%s kl.rstrl clearing MachinePolicy[0] in pass 2: no Position xii, HasHashState kept' % nm,
           len(c2) == len(c) - L.HS and L2.has('rnd') and L2.Hp is None)
@@ -679,8 +691,9 @@ L = EccLocker('ed25519')
 check('ed25519 import: HasHashState set outside Msg_Absorb -> Invalid', remeta(L, StateExtension=8).invalid)
 L = EccLocker('ed25519'); load(L, SSCAL, bytes(range(32))); L.setst(MABS, 'B', 0)
 check('ed25519 import: HasHashState clear in Msg_Absorb -> Invalid', remeta(L, StateExtension=L.flags & ~8).invalid)
-check('ed25519 import: Msg_Absorb with msg_pass = 2 (no open pass) -> Invalid', remeta(L, AuxInfo=(L.aux | 2 << 1)).invalid)
-check('ed25519 import: a reserved AuxInfo bit [7:3] set -> Unsupported', remeta(L, AuxInfo=L.aux | 1 << 3).err == SE_UNSUPPORTED)
+check('ed25519 import: Msg_Absorb with msg_pass = 2 (no open pass) -> Invalid', remeta(L, MachineProgress=mdh_get(L.mdh, 'MachineProgress') & ~3 | 2).invalid)
+check('ed25519 import: a reserved MachineParams bit [15:11] set -> Unsupported', all(remeta(L, MachineParams=mdh_get(L.mdh, 'MachineParams') | 1 << k).err == SE_UNSUPPORTED for k in (11, 15)))
+check('ed25519 import: OutputType in MachineParams[9:8] is operation state, not a reserved bit', remeta(L, MachineParams=mdh_get(L.mdh, 'MachineParams') | 1 << 8).err != SE_UNSUPPORTED)
 check('ed25519 import: MachinePolicy = 0 -> Invalid', remeta(EccLocker('ed25519'), MachinePolicy=0).invalid)
 L = EccLocker('ed25519', ext=1)
 check('ed25519 import: MachineExtension = 2 (no sealed EdDSA) -> Unsupported', remeta(L, MachineExtension=2).err == SE_UNSUPPORTED)
@@ -691,7 +704,7 @@ check('secp256r1 import: Content1 one block short -> Invalid', EccLocker.importe
 check('secp256r1 import: MachinePolicy 2 -> 3 adds RndNum, so the length no longer matches -> Invalid', remeta(EccLocker('secp256r1', 2), MachinePolicy=3).invalid)
 
 # ------------------------------------------------------------------ 12
-section('SCC: ADS of a halted operation (GR37, GR38), SCProtection, kl.derive destinations (GR29, GR30, GR31)')
+section('SCC: ADS of a halted operation (R25, R26), SCProtection, kl.derive destinations (R9, R10, R12)')
 L = sign_setup(); L.exec_D(halt=True); m, c = L.export(); c2 = L.ads()
 check('halted Sign_Generate: AuxDataLen = 2 + |Content2| / 16 >= 2, Content2 non-empty (Progress != 0)',
       L.progress and c2 and mdh_get(m, 'AuxDataLen') == 2 + len(c2) // 16)
@@ -731,15 +744,15 @@ check('kl.derive outside Output (not a source endpoint) -> Invalid', not L.deriv
 L = ecdh(2); D = HM.Locker('SHA-256'); D.setst('absorb')
 check('sealed kl.derive into Hash_Absorb: restricted, the destination becomes Sealed', L.derive_to(D) and D.sealed and L.state == 54)
 L = ecdh(2); D = HM.Key(16, src_out=True)
-check('sealed kl.derive into a keystream key (an output source) -> both Invalid (GR31.3)', not L.derive_to(D) and D.st == 'Invalid' and L.invalid)
+check('sealed kl.derive into a keystream key (an output source) -> both Invalid (R12.3)', not L.derive_to(D) and D.st == 'Invalid' and L.invalid)
 L = ecdh(2); D = HM.Key(8)
-check('sealed kl.derive of fewer than 16 bytes -> source Invalid (GR29 item 7)', not L.derive_to(D, 8) and L.invalid and D.key is None)
+check('sealed kl.derive of fewer than 16 bytes -> source Invalid (R9 item 7)', not L.derive_to(D, 8) and L.invalid and D.key is None)
 for ss, ds, ok in ((0, 0, True), (1, 3, True), (2, 2, True), (1, 0, False), (2, 1, False), (3, 2, False)):
     L = ecdh(2, ss); D = HM.Key(16, mdh=mdh_pack(SCProtection=ds)); r = L.derive_to(D)
-    check('sealed kl.derive, SCProtection %d -> %d: %s (GR30)' % (ss, ds, 'admitted' if ok else 'destination Privilege Violation'),
+    check('sealed kl.derive, SCProtection %d -> %d: %s (R10)' % (ss, ds, 'admitted' if ok else 'destination Privilege Violation'),
           (r and D.key == Z[:16]) if ok else (not r and D.st == 'PrivViolation' and D.key is None))
 L = ecdh(0, 3); D = HM.Key(16, mdh=mdh_pack(SCProtection=0))
-check('unrestricted kl.derive ignores SCProtection (GR31.1)', L.derive_to(D) and D.key == Z[:16])
+check('unrestricted kl.derive ignores SCProtection (R12.1)', L.derive_to(D) and D.key == Z[:16])
 # ------------------------------------------------------------------ done
 info('runtime %.1f s' % (time.time() - T0))
 done()

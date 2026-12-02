@@ -49,7 +49,7 @@ def restore(m):
     other = UnifiedAEAD(m.family, KEY, policy=m.policy, tag_len_p=m.tag_len_p,
                         cipher=m.CIPHER, preset=m.preset, mask_key=m.mask_key)
     other.import_(sc, st, machine_use)
-    check(m.family + ' raw Content and MachineUse round trip, State ' + str(st),
+    check(m.family + ' raw Content and MachineProgress round trip, State ' + str(st),
           other.st == st and other.machine_use == machine_use and other.export() == sc)
     return other
 
@@ -415,12 +415,12 @@ m2 = model('GCM-SIV'); m2.import_(sc, ETF, m.machine_use); m2.exec('C', kllen=12
 m = model('GCM'); check('GCM SCC Position viii is zero in Ready', m.core.export()[0] >> (8 * len(m.key)) & mask(128) == 0)
 m = setup('GCM'); m.setst(READY, 'A'); check('GCM SCC Position viii is zero again on re-entering Ready', m.core.export()[0] >> (8 * len(m.key)) & mask(128) == 0)
 
-section('SCC authenticates public lengths and MachineUse flags; raw Content checks reject malformed headers')
+section('SCC authenticates public lengths and MachineProgress flags; raw Content checks reject malformed headers')
 for f in FAMILIES:
     m = setup(f); m.exec('B', b2v(msg(32)), 256); sc = m.export(); h = sum(m.header_widths()) // 8; nc = h // 16
     blocks = [b2v(sc[i:i + 16]) for i in range(0, len(sc), 16)]
     mdh = mdh_pack(Machine=7, MachineExtension=0, MachinePolicy=3, State=m.st, SCProtection=1,
-                   MachineUse=m.machine_use)
+                   MachineProgress=m.machine_use)
     siv, encrypted = scc_encrypt([mdh] + blocks[:nc], 0, blocks[nc:], b2v(msg(32, 9)))
     ok, decoded = scc_decrypt([mdh] + blocks[:nc], 0, siv, encrypted, b2v(msg(32, 9)), nclear=nc)
     check(f + ' SCC public prefix and private suffix round trip', ok and decoded == blocks[nc:])
@@ -430,7 +430,7 @@ for f in FAMILIES:
         check(f + ' SCC authenticates public block ' + str(index), not ok)
     changed_mdh = mdh ^ (1 << 48)
     ok, _ = scc_decrypt([changed_mdh] + blocks[:nc], 0, siv, encrypted, b2v(msg(32, 9)), nclear=nc)
-    check(f + ' SCC authenticates MachineUse flags', not ok)
+    check(f + ' SCC authenticates MachineProgress flags', not ok)
     changed = bytearray(sc); changed[h - 2] = 1
     m.import_(changed, m.st); check(f + ' nonzero reserved header rejected', m.st == INV)
 

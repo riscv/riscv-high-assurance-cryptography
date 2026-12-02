@@ -146,7 +146,7 @@ def main():
     for bit in range(128):
         m = bytearray(img); m[bit // 8] ^= 1 << (bit % 8)
         st, _ = scc_import(bytes(m), CSKV, LSTV, IMPQ); res[bit] = st
-    # fields whose change is caught by validity or support; the rest (Machine bits, policies, Locality, MachineUse...) by the tag
+    # fields whose change is caught by validity or support; the rest (Machine bits, policies, Locality, MachineProgress...) by the tag
     check('single-bit MDH changes: never imports; ADSDropped bit 47 aside, never reaches ok',
           all(res[b] != 'ok' for b in range(128) if b != 47))
     check('MDH bit 47 with AuxDataLen = 0 is ignored: same locker', res[47] == 'ok')
@@ -206,11 +206,11 @@ def main():
     check('ADSDropped = 1: no Content2 read, Content1 authenticates, AuxDataLen -> 0', st == 'ok' and R['c1'] == L['c1'] and mdh_get(R['mdh'], 'AuxDataLen') == 0 and len(dimg) == scc_size(dm))
     check('graft: the ADS of another SCC (other SIV) fails segment 2 and is dropped only',
           mdh_get(scc_import(img[:32] + scc_export(mk(adl=4, c2=c2, js=(8,)), CSKV ^ 5, LSTV, IMPQ)[32:64] + img[64:], CSKV, LSTV, IMPQ)[1]['mdh'], 'AuxDataLen') == 0)
-    # replacement ADS / MachineUse zeroing
-    Lm = mk(adl=4, c2=c2, MachineUse=5, AuxInfo=7); im = scc_export(Lm, CSKV, LSTV, IMPQ)
+    # replacement ADS / MachineProgress zeroing
+    Lm = mk(adl=4, c2=c2, MachineProgress=5, MachineParams=7); im = scc_export(Lm, CSKV, LSTV, IMPQ)
     st, R = scc_import(im, CSKV, LSTV, IMPQ ^ 1)
-    check('dropped ADS: MachineUse and AuxInfo zeroed, as implementation-defined', mdh_get(R['mdh'], 'MachineUse') == 0 and mdh_get(R['mdh'], 'AuxInfo') == 0)
-    check('kept ADS: MachineUse and AuxInfo kept', scc_import(im, CSKV, LSTV, IMPQ)[1]['mdh'] == Lm['mdh'])
+    check('dropped ADS: MachineProgress and MachineParams zeroed, as implementation-defined', mdh_get(R['mdh'], 'MachineProgress') == 0 and mdh_get(R['mdh'], 'MachineParams') == 0)
+    check('kept ADS: MachineProgress and MachineParams kept', scc_import(im, CSKV, LSTV, IMPQ)[1]['mdh'] == Lm['mdh'])
     s1_ = scc_encrypt([IMPQ, 7], 1, [1], CSKV)
     check('sep = 1: AD2[0][47] (IMPQUAL bit 47 = klarchid bit 15) is authenticated, not cleared',
           scc_encrypt([IMPQ ^ (1 << 47), 7], 1, [1], CSKV)[0] != s1_[0])
@@ -237,7 +237,7 @@ def main():
     check('same MDH in a Valid State is checked: authentication of a 16-byte image impossible (invalid)', scc_size(mdh_put(E['mdh'], 'StateExtension', 0)) == 0)
     control('negative: a corrupted SCC image (wrong CSK) is not accepted', scc_import(scc_export(mk(), CSKV, LSTV, IMPQ), CSKV ^ 2, LSTV, IMPQ)[0] != 'ok')
 
-    section('clear blocks (GR9: SCC_ClearLen1 / SCC_ClearLen2)')
+    section('clear blocks (R40: SCC_ClearLen1 / SCC_ClearLen2)')
     check('the symmetric Machines designate no public field: SCC_ClearLen1 = 0', all(scc_clearlen1(mdh_pack(Machine=m)) == 0 for m in SCC_MACHINES))
     L = mk(adl=5, c2=bytes(range(0x30, 0x60)), js=(2, 9)); ref = scc_export(L, CSKV, LSTV, IMPQ)
     check('clear lengths 0 give the existing image', scc_export(L, CSKV, LSTV, IMPQ, clear1=0, clear2=0) == ref)
@@ -431,11 +431,11 @@ def locker_level():
         check('... and the SCC (Content2 not loaded) completes Valid without ADS', _st(R, 6) == (1, 0) and R.content(6) == (key, b''))
         pre4, S4 = exported((), 2)
         R = tampered('', S4, pre2=pre4); check('AuxDataLen 2: IMPQUAL | SIV2 present, empty Content2 kept', R.content(5) == (key, b'') and mdh_get(R.md(5), 'AuxDataLen') == 2 and R.size(5) == 64 + 32)
-        # MachineUse / AuxInfo zeroed when the ADS is dropped
-        mu = mdh_put(mdh_put(pre, 'MachineUse', 0x5), 'AuxInfo', 0x3)
+        # MachineProgress / MachineParams zeroed when the ADS is dropped
+        mu = mdh_put(mdh_put(pre, 'MachineProgress', 0x5), 'MachineParams', 0x3)
         K = SCCKLE(); K.install(3, mu, key, c2); p5, S5 = _exp(K, 3)
-        check('MachineUse and AuxInfo are zeroed when Content2 is dropped', mdh_get(tampered('', S5, pre2=p5, impq=scc_impqual(9, 9, 9)).md(5), 'MachineUse') == 0)
-        check('... and kept when the ADS is accepted', mdh_get(tampered('', S5, pre2=p5).md(5), 'MachineUse') == 5)
+        check('MachineProgress and MachineParams are zeroed when Content2 is dropped', mdh_get(tampered('', S5, pre2=p5, impq=scc_impqual(9, 9, 9)).md(5), 'MachineProgress') == 0)
+        check('... and kept when the ADS is accepted', mdh_get(tampered('', S5, pre2=p5).md(5), 'MachineProgress') == 5)
         control('negative: a SCC with ADS imported under another IMPQUAL does not keep Content2', tampered('', S, impq=scc_impqual(7, 7, 7)).content(5)[1] == b'')
 
         section('locker level: nested operations and interleaving')
