@@ -1622,7 +1622,7 @@ It sets the locker's _State_ to _Unconfigured_ and releases its KLF resources.
 It is a configuration instruction, not a usage instruction: the _UsagePolicy_ does not restrict it, nor can the Machine (<<KLE-instruction-properties>>).
 A `kl.clear` that clears the named locker sets `klnamedlocker` to 32 (Rule <<KLE-GR-klnamedlocker-updates>>).
 
-A `kl.clear` sets to Dirty every `*llockerstatus` field in effect for its locker if it changes the locker or if any of those fields is _Off_ (<<Zkl-ISA-priv.adoc#KLE-CSR-llockerstatus>>).
+A `kl.clear` sets to Dirty every `*llockerstatus` field in effect for its locker if it changes the locker (<<Zkl-ISA-priv.adoc#KLE-CSR-llockerstatus>>).
 The `KLS` fields follow the common update rule (<<Zkl-ISA-priv.adoc#KLE-KLS-field-in-mstatus>>), including the change to `klnamedlocker`.
 
 // ////////////////////////////////////////////////////////////////////
@@ -1637,8 +1637,9 @@ It unconfigures every locker, as `kl.clear` on each would.
 With `Zklio`, it also unconfigures the KLIOBUF by setting `kliobuflen` and `kliobuftop` to 0.
 The contents become inaccessible and are erased only as <<KLE-destructive-config>> requires.
 In every case it sets `klstart` to 0, zeroizes the three authentication registers of <<KLE-KLF>>, and writes 32 to `klnamedlocker` (Rule <<KLE-GR-klnamedlocker-updates>>).
-As `kl.clear` does, it sets to Dirty every `*llockerstatus` field in effect for each locker that it changes or for which any of those fields is _Off_.
-The `KLS` fields follow the common update rule (<<Zkl-ISA-priv.adoc#KLE-KLS-field-in-mstatus>>); they also become Dirty if any `*llockerstatus` field in effect is _Off_. `KLS` tracks the whole KLE context, so the changes to lockers, the KLIOBUF, `klstart`, `klnamedlocker`, and authentication registers all require it to become _Dirty_ for context save and restore.
+As `kl.clear` does, it sets to Dirty every `*llockerstatus` field in effect for each locker that it changes.
+The `KLS` fields follow the common update rule (<<Zkl-ISA-priv.adoc#KLE-KLS-field-in-mstatus>>). `KLS` tracks the whole KLE context, so the changes to lockers, the KLIOBUF, `klstart`, `klnamedlocker`, and authentication registers all require it to become _Dirty_ for context save and restore.
+`kl.clearall` accesses every locker (<<Zkl-ISA-priv.adoc#KLE-CSR-llockerstatus>>): if any locker has an _Off_ field in effect, it raises a KLE locker-Off exception (item 6 of Rule <<KLE-GR-management-check-order>>).
 
 // ////////////////////////////////////////////////////////////////////
 
@@ -1664,7 +1665,7 @@ A destination with a different KLE unit would drop the ADS anyway.
 === Destructive Configuration Instructions
 
 `kl.clear` and `kl.clearall` (<<KLE-instruction-clear>> and <<KLE-instruction-clearall>>) are two of the _destructive configuration instructions_: the configuration instructions, other than `kl.setste`, that discard the CC in a locker without reading it.
-`kl.setste` also discards the Content of its locker (Rule <<KLE-GR-clear-locker-content-error-state>>), but it is not one of them: it leaves `klnamedlocker` unchanged (Rule <<KLE-GR-klnamedlocker-updates>>), and it is not exempt from the KLE locker-Off exception.
+`kl.setste` also discards the Content of its locker (Rule <<KLE-GR-clear-locker-content-error-state>>), but it is not one of them: it leaves `klnamedlocker` unchanged (Rule <<KLE-GR-klnamedlocker-updates>>).
 The other destructive configuration instructions are:
 
 * a provisioning- or import-opening `kl.mgmt` (<<KLE-instruction-mgmt>>), which zeroizes the locker before configuring it;
@@ -1674,7 +1675,6 @@ The other destructive configuration instructions are:
 A destructive configuration instruction destroys the replaced CC immediately after Rule <<KLE-GR-management-check-order>>'s checks, including `kl.mgmt`'s MDH operand check, regardless of the subsequent outcome.
 It performs no operation if it names `KLNL` while `klnamedlocker` = 32 (Rule <<KLE-GR-outcome-inert>>), or if `kl.clone`, `kl.rename` or `kl.swap` has identical source and destination (<<KLE-instruction-clone>>).
 
-Item 6 of Rule <<KLE-GR-management-check-order>> gives the accesses exempt from the KLE locker-Off exception; no access of a `kl.clone`, `kl.rename` or `kl.swap` on two lockers is exempt.
 // So is any access of a `kl.clone`, `kl.rename` or `kl.swap` whose source and destination are the same locker, which performs no operation (<<KLE-instruction-clone>>).
 // Every other access raises it: the source access of `kl.clone` and `kl.rename`, either access of `kl.swap`, and every access by another instruction, such as `kl.load`, `kl.mvin` or `kl.setste`, even one that writes the locker without reading it.
 
@@ -2409,11 +2409,11 @@ Completing: the Configuration State of its operation. | Vector Forms reset `vsta
 
 | <<KLE-instruction-clear,kl.clear>> {dagger}
 | Clears the locker; the `*llockerstatus` and `KLS` fields in effect become _Dirty_.
-| Writes nothing to the locker; every `*llockerstatus` field in effect becomes _Dirty_ if any of them was _Off_, and every `KLS` field in effect if one of those `*llockerstatus` fields was _Off_ or `klnamedlocker` changes.
+| Writes nothing to the locker; every `KLS` field in effect becomes _Dirty_ if `klnamedlocker` changes.
 | Writes nothing.
 
 | `kl.clearall`, provisioning- or import-opening `kl.mgmt`, `kl.setste`
-2+| Act as on any locker. The first two, destructive configuration instructions (<<KLE-destructive-config>>), raise an exception only after their destructive step (Rule <<KLE-exception-state-change>>); `kl.setste` raises none (Rule <<KLE-GR-error-state-can-be-reconfigured>>).
+2+| Act as on any locker. The first two, destructive configuration instructions (<<KLE-destructive-config>>), raise an exception only at the checks of Rule <<KLE-GR-management-check-order>> or after their destructive step (Rule <<KLE-exception-state-change>>); `kl.setste` raises none (Rule <<KLE-GR-error-state-can-be-reconfigured>>).
 | Fall through.
 
 | <<KLE-instruction-clone,kl.clone, kl.rename, kl.swap>>
@@ -2763,7 +2763,7 @@ Exception: KLE missing-CSK.
 A reference that designates no locker skips item 6 and makes the instruction fall through after item 8 (Rule <<KLE-GR-outcome-inert>>).
 +
 Exception: illegal-instruction.
-. An access to a locker whose `*llockerstatus` field in effect is _Off_ (<<Zkl-ISA-priv.adoc#KLE-CSR-llockerstatus>>), except the destination access of a destructive configuration instruction other than `kl.clone`, `kl.rename` and `kl.swap`, and any access of a `kl.clone`, `kl.rename` or `kl.swap` whose source and destination are the same locker (<<KLE-destructive-config>>, <<KLE-instruction-clone>>); `kl.load`, `kl.mvin` and `kl.setste` are not exempt.
+. An access to a locker whose `*llockerstatus` field in effect is _Off_ (<<Zkl-ISA-priv.adoc#KLE-CSR-llockerstatus>>), except any access of a `kl.clone`, `kl.rename` or `kl.swap` whose source and destination are the same locker (<<KLE-instruction-clone>>).
 +
 Exception: KLE locker-Off.
 . [[KLE-third-group-ILL-grounds,Third Group of Illegal-Instruction Exception Grounds]]_Third group of illegal-instruction exception grounds._ These do not depend on the _State_ of a locker:

@@ -710,8 +710,8 @@ e = csks(); prov(e, 1, SCProtection=2); e.priv = 'S'; e.lstat[1] = 0
 check('Off precedes per-level CSK check on export; no automatic selection',
       trap_detail(e.mgmt, 1, 57) == ('locker_off', None) and e.csk_sel == 1 and e.csk_partial == [0x1234])
 e = csks(); e.priv = 'S'; e.lstat[1] = 0
-check('destructive import opening is Off-exempt and reaches the per-level check',
-      trap_detail(e.mgmt, 1, 58, md=im) == ('no_csk', 10) and e.csk_sel == 2 and e.csk_partial == [])
+check('destructive import opening is not Off-exempt: locker-Off precedes the per-level check, no automatic selection',
+      trap_detail(e.mgmt, 1, 58, md=im) == ('locker_off', None) and e.csk_sel == 1 and e.csk_partial == [0x1234] and e.lstat[1] == 0)
 for md, expected in ((mdh_put(im, 'Machine', 0x99), ('unsupported', None)), (mdh_put(im, 'Reserved46', 1), None)):
     e = csks(); e.siv = e.impqual = e.siv2 = 7
     check('invalid/support checks precede per-level CSK selection at import',
@@ -829,9 +829,11 @@ e = lowp(); e.lstat[1] = 0
 check('locker Off in lower modes: exec, setst, getmd, getst, restrict, size, clearads and KLNL aliases trap (kl_exc locker-Off)', all(trap(f, *a) == 'locker_off' for f, a in
       ((e.exec, (1,)), (e.setst, (1, 2)), (e.getmd, (1,)), (e.getst, (1,)), (e.rstr, (1, 0)), (e.size, (1,)), (e.clearads, (1,)), (e.setste, (1, 2)))) and (setattr(e, 'nl', 1), trap(e.getmd, 0, 1))[1] == 'locker_off')
 check('locker Off in M-mode: no gate (the field governs the modes below)', (setattr(e, 'priv', 'M'), trap(e.getmd, 1))[1] is None)
-e = lowp(); e.lstat[1] = 0
-check('destructive configuration is exempt: kl.clear, provisioning-opening and import-opening kl.mgmt', trap(e.clear, 1) is None and (e.lstat.__setitem__(1, 0), trap(e.mgmt, 1, 56, md=mk()))[1] is None
-      and (e.lstat.__setitem__(1, 0), trap(e.mgmt, 1, 58, md=mk(State=1)))[1] is None)
+e = lowp(); e.lstat[1] = 0; s0 = e.snap()
+check('destructive configuration is not exempt: kl.clear, provisioning-opening and import-opening kl.mgmt, clone/rename into the locker, kl.clearall raise locker-Off, change nothing, leave Off',
+      all(trap(e.run, f, *a, **kw) == 'locker_off' for f, a, kw in ((e.clear, (1,), {}), (e.mgmt, (1, 56), {'md': mk()}), (e.mgmt, (1, 58), {'md': mk(State=1)}), (e.clone, (1, 2), {}), (e.rename, (1, 2), {}), (e.clearall, (), {})))
+      and e.snap() == s0 and e.lstat[1] == 0)
+e = lowp(); e.clear(3); e.lstat[3] = 0; check('kl.clear of an Off, Unconfigured locker: locker-Off, the field stays Off', trap(e.run, e.clear, 3) == 'locker_off' and e.lstat[3] == 0)
 e = lowp(); e.lstat[1] = 0
 check('not exempt: export-opening and completing kl.mgmt, clone or rename into or out of it, kl.swap, the named-locker transfers', trap(e.mgmt, 1, 57, form='A') == 'locker_off' and trap(e.mgmt, 1, 63, form='A') == 'locker_off'
       and trap(e.clone, 2, 1) == 'locker_off' and trap(e.clone, 1, 2) == 'locker_off' and trap(e.rename, 2, 1) == 'locker_off' and trap(e.rename, 1, 2) == 'locker_off' and trap(e.swap, 1, 2) == 'locker_off' and trap(e.swap, 2, 1) == 'locker_off'
@@ -840,6 +842,12 @@ e = lowp(); e.lstat[1] = 0; c1 = (e.L[1].mdh, e.L[1].content)
 check('kl.clone into an Off locker traps before clearing it: the destination and its Off mark are unchanged', trap(e.clone, 1, 2) == 'locker_off' and (e.L[1].mdh, e.L[1].content) == c1 and e.lstat[1] == 0)
 c2 = (e.L[2].mdh, e.L[2].content)
 check('kl.rename into an Off locker traps before discarding it: both lockers and the Off mark are unchanged', trap(e.rename, 1, 2) == 'locker_off' and (e.L[1].mdh, e.L[1].content) == c1 and (e.L[2].mdh, e.L[2].content) == c2 and e.lstat[1] == 0)
+e = dv(); e.priv = 'S'; s0 = e.snap()
+check('kl.derive with an Off source or destination: locker-Off, neither locker changed, the field stays Off',
+      all((e.lstat.__setitem__(k, 0), trap(e.derive, 2, 1, 32), e.snap() == s0, e.lstat[k], e.lstat.__setitem__(k, 1))[1:4] == ('locker_off', True, 0) for k in (1, 2)))
+e.lstat[1] = 0; e.nl = 1; s0 = e.snap()
+check('kl.derive on an Off locker: equal indices are illegal first (R33 items 3, 6), a KLNL naming the other locker raises locker-Off first (items 6, 7)',
+      trap(e.derive, 1, 1, 32) == 'illegal' and trap(e.derive, 'NL', 1, 32) == 'locker_off' and e.snap() == s0)
 e = lowp(); e.lstat[1] = 0; check('same-locker clone, rename and swap perform no operation and are not an access', all(trap(f, 1, 1) is None for f in (e.clone, e.rename, e.swap)))
 e = lowp(); e.lstat[3] = 0; check('with klnamedlocker = 32 nothing is accessed: no locker-Off', (e.getmd(0, 1), trap(e.exec, 0, 1))[1] is None)
 e = lowp(csk=False); e.lstat[1] = 0; check('missing CSK precedes locker-Off (R33 items 4, 6)', trap(e.exec, 1) == 'no_csk')
@@ -999,7 +1007,8 @@ e = dl(); e.run(e.mgmt, 3, 56, md=mk()); check('provisioning-opening kl.mgmt: Di
 e = dl(); e.run(e.setste, 1, 3); check('kl.setste: Dirty', e.lstat[1] == 3)
 e = dl(); e.run(e.rstr, 1, mdh_pack(MachinePolicy=1), part='l'); check('kl.rstrl that narrows: Dirty', e.lstat[1] == 3)
 e = dl(); e.run(e.rstr, 1, mdh_pack(MachinePolicy=3), part='l'); check('kl.rstrl that changes nothing: Clean', e.lstat[1] == 2)
-e = dl(); e.lstat[1] = 0; e.lstat[2] = 3; e.run(e.clearall); check('kl.clearall: Off stays Off, the Dirty one stays Dirty', e.lstat[1] == 0 and e.lstat[2] == 3)
+e = dl(); e.lstat[1] = 0; e.lstat[2] = 3; s0 = e.snap(); check('kl.clearall with an Off locker: locker-Off, nothing changed, Off stays Off, the Dirty one stays Dirty', trap(e.run, e.clearall) == 'locker_off' and e.snap() == s0 and e.lstat[1] == 0 and e.lstat[2] == 3)
+e = dl(); e.lstat[2] = 3; e.run(e.clearall); check('kl.clearall without an Off locker: changed lockers Dirty', e.lstat[1] == 3 and e.lstat[2] == 3 and e.md(1) == 0)
 
 section('kl.setste matrix, KLNL no-ops, moves of Error/Success/Failure  <<KLE-instruction-setste>>, <<KLE-GR-error-state-transition>>, <<KLE-GR-klnamedlocker-override>>')
 for se in (2, 3, 4, 5, 6):
