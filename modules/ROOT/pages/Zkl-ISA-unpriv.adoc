@@ -478,6 +478,8 @@ It is present when an SCC has _AuxDataLen_ {ge} 2, and lets an implementation de
 In the rest of the document, “metadata” refers to the first kind.
 The implementation qualifier is always called `IMPQUAL`.
 
+The MDH is a public value (<<KLE-def-public>>).
+
 <<KLE-metadata-header>> summarizes the MDH fields, which the following subsections describe.
 
 [[KLE-metadata-header]]
@@ -544,6 +546,8 @@ A restricted transfer, which does not permit software to obtain the transferred 
 Export and import then encrypt nothing: the plaintext and ciphertext of the SCC algorithms are empty, and the whole Content is authenticated as associated data (Rule <<KLE-GR-scc-clear-blocks>>).
 This lets callers use the same KLE interface for hardware acceleration when they do not require Content confidentiality, without spending resources on Content encryption.
 
+Every value of such a CC is a public value (<<KLE-def-public>>), even one that another rule treats as a secret.
+
 // ////////////////////////////////////////////////////////////////////
 
 [[KLE-SCProtection-field]]
@@ -551,7 +555,8 @@ This lets callers use the same KLE interface for hardware acceleration when they
 
 The two bits of _SCProtection_ select the protections of a CC independently: bit 0 adds differential side-channel protection, and bit 1 adds fault protection.
 The value of the field is the protection mask of the CC.
-Every mask is free of timing leakage in its protected operations (below): the same cryptographic operation on the same number of input units takes the same time in the KLE unit, whatever the values of the key, of the internal state, of the input data and of any random value drawn for the operation, except for the dependence that the Machine allows (below).
+Timing and differential side-channel protection protect the secrets of an operation, not its public values (<<KLE-def-public>>); fault protection protects both.
+Every operation of the KLE unit must have <<KLE-def-DIEL>>.
 
 [[KLE-SC-protection-masks]]
 .Masks of _SCProtection_
@@ -571,13 +576,24 @@ Wherever this specification compares masks, it uses this ordering, not the numer
 
 cite:[riscvPlatformSecurityModel] gives the threat model and security concepts in which these masks are used.
 
-A mask applies its side-channel protections only to the _protected_ operations of a Machine: those that handle a secret, and those that the list below keeps protected.
-Their execution time may depend on a secret only where the Machine states it: that of ML-DSA, for instance, may depend on the number of iterations of its rejection loops (<<Zkl-ISA-machines.adoc#KLE-PQC-ML-DSA>>).
-Every protected operation is free of timing leakage in this sense at every mask, and the export and import of a locker are always protected (<<KLE-KLF>>).
-An _exempt_ operation, such as signature verification, needs no side-channel or timing-leakage protection. When _SCProtection_[1] is 1, the fault-protection guarantee still applies.
+[[KLE-def-public,public values]]Definition: _Public values and secrets_.::
+The _public values_ of an operation are the values that it uses and that this specification designates public.
+[[KLE-def-secrets,secrets of an operation]]Every other value that the operation uses is one of its _secrets_, whatever produced it.
 
-The exempt operations are signature verification (ECDSA, SM2, EdDSA and ML-DSA), checks of public inputs alone, such as the ML-KEM encapsulation-key checks, and, in a locker that holds only a public key, every Machine operation that neither draws nor produces a secret.
-The following operations remain protected even in such a locker: MAC and tag verification, which compares against a secret value; ML-KEM encapsulation, which draws a secret; validation of a point that a secret scalar then multiplies; key generation; public-key derivation; and unkeyed hashing, whose input may be secret.
+[[KLE-def-DIEL,DIEL]]Definition: _Data-Independent Execution Latency (DIEL)_.::
+An operation has DIEL if its execution latency is independent of its secrets and of the parts of its operands that it does not use.
+
+It is strongly recommended that neither the non-architectural state that an operation leaves, such as that of caches and predictors, nor its use of a resource that it shares with other code depend on its secrets.
+
+[NOTE]
+====
+DIEL is not constant time: the latency may depend on any public value.
+The parts of an operand that an operation does not use include the tail elements of a vector register and the unused bits of an input, where software may hold a secret.
+
+DIEL is modeled on the property that the `Zkt` and `Zvkt` extensions attest for their instructions, with the secrets in place of the data operands that an instruction uses.
+It covers fewer values: `Zkt` and `Zvkt` cover every data operand only because an instruction cannot tell a secret from a public value, whereas the latency of a `kl.exec` may depend on an input that the Machine takes as public, such as a tag to verify or the digest of a signature verification.
+KLE requires neither `Zkt` nor `Zvkt`: software that handles a secret outside the KLE unit, such as plaintext, relies on them for the instructions it uses.
+====
 
 (((KLE, Machine, side-channel protection variants)))
 A side-channel-protected Machine is an implementation variant of the unprotected one, distinguished architecturally only by the _SCProtection_ field of the MDH.
@@ -1213,6 +1229,10 @@ Issuing a Form A–C `kl.exec` with `klstart` {ne} `vstart` {times} `SEW`/8 rais
 Each unit keeps its own information, and the two values can still be explicitly desynchronized, as in locker management operations.
 +
 `kl.mvin` and `kl.mvout` keep the two independent by design: their `klstart` is a locker offset that accumulates across instructions, while `vstart` tracks the vector register.
+
+[[KLE-public-operands,public operands]]
+The operands that control an instruction are public values (<<KLE-def-public>>): its register numbers, immediate and address, `KLLEN`, `klstart`, `vl`, `vtype`, `kliobuftop` and a GPR operand that selects what it does or gives a length, and with them the number of input units.
+No other GPR operand, such as a CTR counter, is a public value.
 
 // ////////////////////////////////////////////////////////////////////
 
@@ -2620,7 +2640,7 @@ A checkpointable operation makes the State transition of its instruction, if any
 * *Progress.* The MDH's _progress field_ _P_, _MachineProgress_ or a subfield, records progress in an implementation-defined format, together with the ADS.
 It is non-zero and never decreasing from the first precise halt of the current attempt until completion or restart, and zero otherwise.
 * *Interruption points.* Only the timing of the halt determines the interruption point.
-The set of interruption points, and the progress recorded at each, never depend on key material, a secret field, plaintext or ciphertext, or the value of any ephemeral random value drawn for the operation, except that, where the Machine states that the execution time may depend on the number of iterations of a loop, such as a rejection loop (<<Zkl-ISA-machines.adoc#KLE-ECC>>, <<Zkl-ISA-machines.adoc#KLE-PQC-ML-KEM>>, <<Zkl-ISA-machines.adoc#KLE-PQC-ML-DSA>>), they may depend on that number.
+The set of interruption points, and the progress recorded at each, never depend on the <<KLE-def-secrets,secrets>> of the operation; they may depend on its <<KLE-def-public,public values>>, such as the number of iterations of a rejection loop (Rule <<Zkl-ISA-machines.adoc#KLE-MGR-public-values>>).
 * *Intermediate state.* It keeps its intermediate results in the ADS and updates architected Content only at completion.
 Besides the changes that the semantics of the instruction make at its issue and retirement, it changes only _P_ and _AuxDataLen_ in the MDH, and the flag of an ephemeral random value (below) in _StateExtension_.
 _AuxDataLen_ depends only on the State and on the halt point.
@@ -2996,6 +3016,7 @@ Since _ADSDropped_ is unauthenticated, import also accepts this layout in an SCC
   Which fields are public depends only on the _Machine_, _MachineExtension_ and _KeyType_ of the MDH; their number of blocks depends also on the _MachinePolicy_, which determines the fields present (<<KLE-length-rule>>).
   In every State and at every point of an operation, a public field holds only zero or a value that its cryptographic role makes public, such as a public key, a ciphertext or a signature.
   It never holds a secret key, a SKID, a value derived from a secret field other than such a public value, or an intermediate value of an operation (Rule <<KLE-GR-long-running-progress>>) other than a part of its public result.
+  Every value that a public field holds is a public value (<<KLE-def-public>>).
 * `SCC_ClearLen2` is implementation-defined and documented, is at most _AuxDataLen_ − 2, and depends only on `IMPQUAL` and on the MDH fields other than _ADSDropped_.
   The clear blocks of `Content2` hold only values computable from the public fields and from constants of the Machine.
 * With _Transparent_ = 1 (<<KLE-Transparent-bit>>), `SCC_ClearLen1` and `SCC_ClearLen2` are instead the numbers of blocks of `Content1` and `Content2`: the whole Content is in clear, whatever its fields.
@@ -3608,8 +3629,6 @@ function SCC_Decrypt(AD, sep, SIV, C, K, len_AD, len_PC) = {
 }
 ----
 
-The comparison `tmp {ne} SIV` is performed in constant time.
-
 In the algorithms below, `CSK` is the CSK of the _SCProtection_ mask of the locker that is exported or imported (<<KLE-CSK-requirements>>).
 
 [[KLE-SCC-eff-CSK]]
@@ -3622,9 +3641,6 @@ The sealing key `eff_CSK` binds the SCC to the entries of the HW Binding Group t
 `HW_KDF` must be a pseudorandom function of its inputs to a party that lacks the CSK, and to a party that lacks at least one non-zero value among `L1` and `L2`, even if that party knows the other inputs and chooses any number of CSKs (<<KLE-CSK-requirements>>, first way).
 An SCC whose _Locality_ names an entry of the HW Binding Group imports only where `HW_KDF` is the same: implementations that share such a Locality Secret agree on `HW_KDF` by the implementation-defined means by which they share it.
 `HW_KDF`, `SCC_KeyDeriv`, `SCC_Encrypt` and `SCC_Decrypt` have the protection of that level (<<KLE-KLF>>).
-At every level, they run in time independent of the CSK, `eff_CSK`, the derived keys, the Locality Secrets and the plaintext.
-It is strongly recommended that their memory accesses also be independent of these values.
-Hence, any data-dependent speculation and load value prediction should be disabled.
 
 NOTE: HMAC-SHA-256 cite:[nist-fips-198-1] or KMAC256 cite:[nist-SP-800-185], keyed by `L1 {vvert} L2` and applied to the CSK, is suitable for `HW_KDF`; a function that XORs a value into the CSK, or is otherwise invertible in it, is not, since M-mode can choose the CSK under the first way.
 A level has at most 16 values of `eff_CSK`, the CSK included, so the derived keys stay cacheable.

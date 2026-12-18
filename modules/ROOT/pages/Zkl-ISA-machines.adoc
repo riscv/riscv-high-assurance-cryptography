@@ -352,7 +352,7 @@ Whether zero is admissible depends on the Machine.
 --
 
 [[KLE-MGR-tag-verify,MR12]]MR12:: _Verification of a tag._
-A Machine that verifies a tag or a MAC without disclosing the value it computes does so in constant time, and transitions to _Success_ if the verification succeeds and to _Failure_ otherwise (Rule <<KLE-MGR-config-data-error>>).
+A Machine that verifies a tag or a MAC without disclosing the value it computes transitions to _Success_ if the verification succeeds and to _Failure_ otherwise (Rule <<KLE-MGR-config-data-error>>).
 The instruction that provides the tag or MAC to verify performs the verification. It is:
 +
 --
@@ -459,6 +459,21 @@ Randomness that the implementation needs, such as masks, is supplied in advance,
 An internal algorithmic random value, such as a signing nonce or an ephemeral scalar, serves only the one instance of the scheme that requires it, and no other instance or purpose.
 It is never reused, not even when an interrupted operation restarts (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-progress-discard>>).
 Resuming copies of one interrupted operation, restored from one image, completes that one instance on the same inputs and is not a reuse.
+
+=== Public Values
+
+[horizontal]
+[[KLE-MGR-public-values,MR20]]MR20:: _Public values._
+The public values of an operation (<<Zkl-ISA-unpriv.adoc#KLE-def-public>>) include:
++
+--
+* the lengths, counts and flags that the Machine sets only from the operands that control its instructions (<<Zkl-ISA-unpriv.adoc#KLE-public-operands>>) and from its State transitions;
+* an input operand that the Machine takes as a tag to verify, also where the method uses that tag as an IV;
+* in a signature verification, the signature, and a digest of the message or a context string that it uses;
+* a value that the operation computes only from public values;
+* a value that the operation outputs as a signature or as the ciphertext of a key encapsulation; and
+* the number of iterations of a rejection loop, which the method repeats on fresh candidates until it accepts one, also where a secret determines the candidates.
+--
 
 // ////////////////////////////////////////////////////////////////////
 
@@ -1230,13 +1245,13 @@ NOTE: Zeroing `data_len` lets the second pass absorb and count the PT again.
 +
 --
 . `T <- compute_tag()`.
-. If `T[tag_len_p-1:0]` = `rx_tag[tag_len_p-1:0]`, compared in constant time (Rule <<KLE-MGR-tag-verify>>): `OUTPUT <- rx_tag[tag_len_p-1:0]`, and the locker transitions to State _Success_.
+. If `T[tag_len_p-1:0]` = `rx_tag[tag_len_p-1:0]`: `OUTPUT <- rx_tag[tag_len_p-1:0]`, and the locker transitions to State _Success_.
 . Otherwise: `OUTPUT <- zeros(tag_len_p)`, and the locker transitions to State _Failure_.
 --
  ** In State _Dec_Tag_Finalize_, a single Form D `kl.exec`:
 +
 --
-. If `compute_tag()[tag_len_p-1:0]` = `rx_tag[tag_len_p-1:0]`, compared in constant time (Rule <<KLE-MGR-tag-verify>>), the locker transitions to State _Success_.
+. If `compute_tag()[tag_len_p-1:0]` = `rx_tag[tag_len_p-1:0]`, the locker transitions to State _Success_.
 . Otherwise, the locker transitions to State _Failure_.
 --
  ** In a Machine with `TwoPTPasses`, `generated_siv` tells the two _Enc_Tag_Finalize_ apart: it is clear in _AEAD_Prepass_ and _AEAD_Prepass_Last_, and set in _Encrypt_ and _Enc_Last_Block_.
@@ -1487,7 +1502,7 @@ They apply the cited Machine Rules without restating them at each invocation.
 
 `VERIFY_TAG(expected, len)`, with `len` = `tag_len_p` where the invocation omits it, is invoked by the single Form B `kl.exec` that verifies a tag or MAC (Rule <<KLE-MGR-tag-verify>>):
 
-. It verifies `INPUT[len-1:0]` against `expected[len-1:0]`, in constant time with the outcomes of Rule <<KLE-MGR-tag-verify>>.
+. It verifies `INPUT[len-1:0]` against `expected[len-1:0]`, with the outcomes of Rule <<KLE-MGR-tag-verify>>.
 . It consumes a value of fixed width `len` from `INPUT` under Rule <<KLE-MGR-fixed-width-input>>.
 
 
@@ -3883,7 +3898,7 @@ It performs:
 --
 
 ** In State _Hash_Verify_, which the decryption path enters by itself (Rule <<KLE-MGR-tag-verify>>), a single Form B `kl.exec` performs
-   `VERIFY_TAG(ASCON_TAG())` (<<KLE-op-verify-tag>>): it compares `INPUT[tag_len-1:0]` with the computed tag in constant time, and transitions the locker to _Success_ if they match and to _Failure_ otherwise.
+   `VERIFY_TAG(ASCON_TAG())` (<<KLE-op-verify-tag>>): it compares `INPUT[tag_len-1:0]` with the computed tag, and transitions the locker to _Success_ if they match and to _Failure_ otherwise.
 
 ////
 
@@ -4229,10 +4244,12 @@ The Serialized Content of these variants does not carry `Generator`, and an impo
 The variant suits signature generation and verification, and key-pair generation; software uses _MachineExtension_ = 0 for a key exchange and for a custom generator.
 It is defined for every Elliptic Curve Machine, and is unsupported Metadata where not implemented (<<Zkl-ISA-unpriv.adoc#KLE-Metadata-validity>>).
 
-With _MachineExtension_ = 2, the _sealed variant_, `Generator` always holds the default generator, as in the public-points variant, but both points are private, _Point_Mul_ may multiply `SecondPt`, and the shared secret is a sealed source (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-sealed>>) that no `kl.exec` emits (_Output_ below).
+With _MachineExtension_ = 2, the _sealed variant_, `Generator` always holds the default generator, as in the public-points variant, but neither point is a public field, _Point_Mul_ may multiply `SecondPt`, and the shared secret is a sealed source (Rule <<Zkl-ISA-unpriv.adoc#KLE-GR-sealed>>) that no `kl.exec` emits (_Output_ below).
 It suits a key exchange whose key derivation runs in lockers.
-In it, a `kl.setst` that enters _Ready_ while `OutputType` = _shared secret_ acts as if bit 1 of `Xs` were set, also in Form A, and sets `OutputType` to _point_: `SecondPt` is erased, so that a sealed shared secret is never the public key of a signature verification, an operation that needs no side-channel protection (<<Zkl-ISA-unpriv.adoc#KLE-SCProtection-field>>).
+In it, a `kl.setst` that enters _Ready_ while `OutputType` = _shared secret_ acts as if bit 1 of `Xs` were set, also in Form A, and sets `OutputType` to _point_: `SecondPt` is erased, so that a sealed shared secret is never the public key of a signature verification, whose outcome is a public value (<<Zkl-ISA-unpriv.adoc#KLE-Metadata>>).
 It is defined for every Elliptic Curve Machine except those of <<KLE-EdDSA>>, and is unsupported Metadata where not implemented.
+
+With _MachineExtension_ {ne} 0, `Generator` is a public value (<<Zkl-ISA-unpriv.adoc#KLE-def-public>>).
 
 All values (integers, coordinates, etc.) are in little-endian format, except the shared secret of the Weierstrass curves that _Output_ emits, which follows the byte order of its standard (see _Output_ below).
 
@@ -4363,7 +4380,7 @@ It sets `HasSecondPt`, `HasHash`, resp. `HasSignature` for a converted `SecondPt
  ** `Progress`: integer, held in bits [13:2] of the MDH field _MachineProgress_ (<<KLE-ECC-MachineProgress>>): the
     implementation-defined progress of a checkpointable operation.
  ** `block_base`: 8 bits, held in bits [7:0] of the MDH field _MachineParams_. The field _W_ of Rule <<KLE-MGR-load-long-field>>, in bytes, of the “set” and “output”
-    operations; it is public, since the instructions that the transfer issues determine it. Provisioning and a system-specific import zero it (<<KLE-ECC-MachineProgress>>), and every `kl.setst` zeroes it; an immediate assignment of _Set_Generator_ or _Set_Scalar_ then sets it to the field size.
+    operations; it is public (Rule <<KLE-MGR-public-values>>), since the instructions that the transfer issues determine it. Provisioning and a system-specific import zero it (<<KLE-ECC-MachineProgress>>), and every `kl.setst` zeroes it; an immediate assignment of _Set_Generator_ or _Set_Scalar_ then sets it to the field size.
     It is distinct from the counters `H.block_base` and `H'.block_base` of the hash instances of <<KLE-EdDSA>>.
  ** `Generator` (X, \{Y}): one or two `b`-bit strings representing the X {and Y} coordinate\{s}.
  ** `SecondPt` (X, \{Y}): one or two `b`-bit strings representing the X {and Y} coordinate\{s}.
@@ -4703,7 +4720,7 @@ transitions the locker to Error State _Invalid_ (Rule <<Zkl-ISA-unpriv.adoc#KLE-
   . If `P` is `SecondPt` and _MachineExtension_ = 1, the locker transitions to Error State _Invalid_.
   . `R` {leftarrow} `X25519(Scalar, P)`, resp. `X448(Scalar, P)`.
   . If `R` is the all-zero string, the locker transitions to _Failure_, and `SecondPt` and `HasSecondPt` are left
-    unchanged. The check is made in constant time; cite:[RFC7748] {sect}6 makes it optional.
+    unchanged. cite:[RFC7748] {sect}6 makes the check optional.
   . Otherwise `SecondPt` {leftarrow} `R`, `HasSecondPt` is set, `OutputType` {leftarrow} _shared secret_ if `P` is
     `SecondPt`, and _point_ otherwise, and the locker transitions to _Output_.
 
@@ -4792,7 +4809,7 @@ In addition to the fields of <<KLE-ECC>>:
   completed, or 3 once the verification pass has completed; the value 1 that leaving signing pass 1 sets is held only until
   the next entry condition is checked.
 * `k'`: `b` bits, `bin(int(H(dom {vvert} R {vvert} A {vvert} M)) mod L, b)`, the whole hash read as a little-endian integer and
-  reduced modulo `L`, computed by signing pass 2 or by the verification pass, and zero otherwise; it is always below `L`. It is not secret: anyone holding `R`, `A` and `M` can compute it.
+  reduced modulo `L`, computed by signing pass 2 or by the verification pass, and zero otherwise; it is always below `L`. Anyone holding `R`, `A` and `M` can compute it. The `k'` of the verification pass is a public value (<<Zkl-ISA-unpriv.adoc#KLE-def-public>>).
 * `r`: `b` bits, the secret scalar produced by the first signing pass, reduced modulo the
   group order `L`.
 
@@ -5119,7 +5136,7 @@ The procedures implemented by ML-KEM are taken directly from cite:[nist-fips-203
 // which a correct execution reaches with probability at most 2^-261.
 Following cite:[nist-fips-203] Appendix B, the loop of `SampleNTT` (Algorithm 7) iterates an indeterminate number of times.
 An implementation bounds it by an implementation-defined limit of at least the value given in Table 4 of that standard.
-The execution time need not be independent of the number of iterations (<<Zkl-ISA-unpriv.adoc#KLE-SCProtection-field>>).
+The execution time may depend on the number of iterations, which is a public value (Rule <<KLE-MGR-public-values>>).
 If the limit is reached, the operation ends in _Failure_, without output: its intermediate values and the values drawn for it are destroyed, and _MachineProgress_ is zeroed.
 
 NOTE: cite:[nist-fips-203] Appendix B recommends not bounding the loop; KLE requires a bound, as for <<KLE-PQC-ML-DSA>>, so that every operation ends in bounded time.
@@ -5445,7 +5462,7 @@ The procedures implemented by ML-DSA are taken directly from cite:[nist-fips-204
 Following cite:[nist-fips-204] Appendix C, the loops of `ML-DSA.Sign_internal`, `RejBoundedPoly`, `RejNTTPoly` and
 `SampleInBall` iterate an indeterminate number of times.
 An implementation bounds each by an implementation-defined limit of at least the value given in Table 3 of that standard.
-The execution time need not be independent of the number of iterations (<<Zkl-ISA-unpriv.adoc#KLE-SCProtection-field>>).
+The execution time may depend on the number of iterations, which is a public value (Rule <<KLE-MGR-public-values>>).
 If a limit is reached, the operation ends in _Failure_, without output: its intermediate values and the values drawn
 for it, `xi` and `rnd` included, are destroyed, and _MachineProgress_ is zeroed.
 
